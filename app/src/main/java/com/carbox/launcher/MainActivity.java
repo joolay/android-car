@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
         Ui.init(this);
         Prefs.init(this);
         Trace.atStart(this); // troubleshooting mode: log from here on
+        BtExtract.start(this); // one time: BT Phone's code, for the dialler
         About.catchCrashes(this);
         Apps.init(this);
         Status.init(this);
