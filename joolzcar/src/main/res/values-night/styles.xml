@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark mode: graphite panels, amber accent -->
+    <color name="bg">#FF0E0F12</color>
+    <color name="panel">#FF1B1D23</color>
+    <color name="panel2">#FF23262E</color>
+    <color name="text">#FFECEDF0</color>
+    <color name="sub">#FF9AA0AD</color>
+    <color name="accent">#FFE0A030</color>
+    <color name="border">#33FFFFFF</color>
+
+    <style name="JoolzCarTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+</resources>

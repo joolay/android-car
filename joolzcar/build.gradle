@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.carbox.joolzcar'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.carbox.joolzcar'
+        minSdk 26
+        targetSdk 33
+        // always newer than the last build, so Android installs it as an update
+        versionCode Integer.parseInt(System.getenv('JC_RUN_NUMBER') ?: '1')
+        // set by the build workflow: 0.1, 0.2, ... (alpha) until the major number in version-major.txt changes
+        versionName (System.getenv('JC_VER') ?: '0.1') + '-alpha'
+
+        buildConfigField 'String', 'MAPS_API_KEY', '"' + (System.getenv('MAPS_API_KEY') ?: '') + '"'
+    }
+    buildFeatures {
+        buildConfig true
+    }
+
+    // one fixed signing key for every build, separate from Car Launcher's, so the two apps are never
+    // mistaken for updates of each other and JoolzCar can keep its own install history.
+    signingConfigs {
+        fixed {
+            storeFile file('joolzcar.keystore')
+            storePassword 'joolzcar'
+            keyAlias 'joolzcar'
+            keyPassword 'joolzcar'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.fixed
+        }
+        release {
+            signingConfig signingConfigs.fixed
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

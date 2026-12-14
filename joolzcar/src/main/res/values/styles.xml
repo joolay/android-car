@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JoolzCar</string>
+
+    <!-- Light mode: graphite panels, amber accent, lighter background -->
+    <color name="bg">#FFEDEFF3</color>
+    <color name="panel">#FFFFFFFF</color>
+    <color name="panel2">#FFF3F4F7</color>
+    <color name="text">#FF14161C</color>
+    <color name="sub">#FF5B616E</color>
+    <color name="accent">#FFB8742A</color>
+    <color name="border">#33000000</color>
+
+    <style name="JoolzCarTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+</resources>

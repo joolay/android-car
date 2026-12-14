@@ -2,6 +2,9 @@ name: Build Car Launcher APK
 
 on:
   push:
+    paths-ignore:
+      - 'joolzcar/**'
+      - '.github/workflows/build-joolzcar.yml'
   workflow_dispatch:
 
 permissions:
@@ -84,7 +87,8 @@ jobs:
           cd "$DIR"
           chmod +x gradlew
           set +e
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          # :app only — this repo also holds the separate JoolzCar module, built by its own workflow
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             grep -E "error:|warning: \[|e: |What went wrong|AAPT|> " build.log | grep -v "^> Task" | head -40 | while IFS= read -r l; do echo "::error::$l"; done

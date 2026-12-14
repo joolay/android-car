@@ -1,0 +1,1 @@
+0.1: First build: home screen, bottom tabs, Settings with a working Diagnostics (BT Phone test) and automatic updates

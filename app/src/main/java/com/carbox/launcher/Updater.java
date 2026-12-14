@@ -86,7 +86,9 @@ final class Updater {
         Net.bg(() -> {
             try {
                 status = "Checking…";
-                HttpURLConnection h = open("https://api.github.com/repos/" + REPO + "/releases?per_page=1", key, "application/vnd.github+json");
+                // Only Car Launcher's own tags (v<ver>-alpha, never jc-v<ver>-alpha): JoolzCar releases from
+                // this same repo too, so per_page=1 "latest release overall" would sometimes be its release.
+                HttpURLConnection h = open("https://api.github.com/repos/" + REPO + "/releases?per_page=20", key, "application/vnd.github+json");
                 int code = h.getResponseCode();
                 if (code == 401 || code == 403 || code == 404) {
                     status = "The GitHub key doesn't work (" + code + ")";
@@ -95,13 +97,23 @@ final class Updater {
                 }
                 String body = read(h.getInputStream());
                 org.json.JSONArray a = new org.json.JSONArray(body);
-                if (a.length() == 0) {
+                org.json.JSONObject r = null;
+                String bestTag = null;
+                for (int i = 0; i < a.length(); i++) {
+                    org.json.JSONObject cand = a.getJSONObject(i);
+                    String t = cand.optString("tag_name");
+                    if (!t.matches("v\\d+\\.\\d+-alpha")) continue; // excludes jc-v... and anything else
+                    if (bestTag == null || newer(t, bestTag)) {
+                        r = cand;
+                        bestTag = t;
+                    }
+                }
+                if (r == null) {
                     status = "No releases yet";
                     say(app, status, byHand);
                     return;
                 }
-                org.json.JSONObject r = a.getJSONObject(0);
-                String tag = r.optString("tag_name"), mine = About.version(app);
+                String tag = bestTag, mine = About.version(app);
                 Prefs.put("upd_checked", System.currentTimeMillis());
                 if (!newer(tag, mine)) {
                     status = "Up to date (" + mine + ")";
@@ -112,7 +124,7 @@ final class Updater {
                 long id = -1;
                 if (assets != null) for (int i = 0; i < assets.length(); i++) {
                     org.json.JSONObject as = assets.getJSONObject(i);
-                    if (as.optString("name").endsWith(".apk")) id = as.optLong("id");
+                    if ("CarLauncher.apk".equals(as.optString("name"))) id = as.optLong("id");
                 }
                 if (id < 0) {
                     status = tag + " has no APK";

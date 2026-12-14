@@ -1,0 +1,88 @@
+name: Build JoolzCar APK
+
+on:
+  push:
+    paths:
+      - 'joolzcar/**'
+      - 'settings.gradle'
+      - 'build.gradle'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/build-joolzcar.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK/platforms" ]; then
+            SDK="$HOME/android-sdk"
+            mkdir -p "$SDK/cmdline-tools"
+            curl -sSL -o /tmp/clt.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/clt.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK" > local.properties
+
+      # Next build: jc-v<major>.<n>-alpha, one more than the last published JoolzCar release of this major
+      # version. Tags are prefixed jc- so they never collide with, or get mistaken for, Car Launcher's own.
+      - name: Work out version
+        run: |
+          git fetch --tags --force -q || true
+          MAJOR=$(cat joolzcar/version-major.txt 2>/dev/null || echo 0)
+          LAST=$(git tag -l "jc-v$MAJOR.*-alpha" | sed -E "s/^jc-v$MAJOR\.([0-9]+)-alpha$/\1/" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          FLOOR=$(cat joolzcar/version-floor.txt 2>/dev/null || echo 0)
+          [ "${LAST:--1}" -lt "$FLOOR" ] && LAST=$FLOOR
+          NEXT=$(( ${LAST:--1} + 1 ))
+          echo "JC_VER=$MAJOR.$NEXT" >> "$GITHUB_ENV"
+          echo "Building JoolzCar $MAJOR.$NEXT alpha"
+
+      - name: Build APK
+        env:
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+          JC_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          set +e
+          ./gradlew :joolzcar:assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ $status -ne 0 ]; then
+            grep -E "error:|warning: \[|e: |What went wrong|AAPT|> " build.log | grep -v "^> Task" | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+            exit $status
+          fi
+          set -e
+          cp joolzcar/build/outputs/apk/debug/joolzcar-debug.apk "$GITHUB_WORKSPACE/JoolzCar.apk"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: JoolzCar-apk
+          path: JoolzCar.apk
+
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: jc-v${{ env.JC_VER }}-alpha
+          name: JoolzCar ${{ env.JC_VER }} alpha
+          prerelease: true
+          overwrite_files: true
+          files: JoolzCar.apk
