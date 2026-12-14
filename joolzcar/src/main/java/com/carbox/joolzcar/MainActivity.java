@@ -231,6 +231,7 @@ public final class MainActivity extends Activity {
             Panels.close();
             showMapTools(true);
         } else {
+            Panels.closeRight(); // leaving Map (if we were there) — drop its right card too
             showMapTools(false);
             Panels.show(() -> buildStub(name), this::switchToMapFromTab);
         }
@@ -254,9 +255,10 @@ public final class MainActivity extends Activity {
         restartAutoClose();
     }
 
-    /** Closes whatever tab is open — panel or Map tools — back to no tab open. */
+    /** Closes whatever tab is open — popup, full right card, or Map tools — back to no tab open. */
     private void closeCurrentTab() {
         Panels.close();
+        Panels.closeRight();
         showMapTools(false);
         currentTab = null;
         previousTab = null;

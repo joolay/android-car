@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 final class Panels {
     private static FrameLayout root;
     private static View current;
+    private static View currentRight;
 
     private Panels() {
     }
@@ -61,6 +62,61 @@ final class Panels {
         scrim.addView(card, cp);
         root.addView(scrim);
         current = scrim;
+    }
+
+    static boolean rightOpen() {
+        return currentRight != null;
+    }
+
+    static void closeRight() {
+        if (root != null && currentRight != null) root.removeView(currentRight);
+        currentRight = null;
+    }
+
+    /**
+     * A full-height card docked to the right screen edge, no dimmed scrim — the style used for the
+     * calendar's full right card and the Spotify side cards (sits beside the map, doesn't block it).
+     * builder returns the card itself (use rightCard() to build one). Independent of the scrim popup
+     * shown by show()/panel(), so the two can be open together if a caller ever needs that.
+     */
+    static void showRight(Supplier<View> builder) {
+        closeRight();
+        View card = builder.get();
+        Context c = root.getContext();
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.WRAP, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END);
+        lp.topMargin = Ui.dp(c, 10);
+        lp.bottomMargin = Ui.dp(c, 10);
+        lp.rightMargin = Ui.dp(c, 10);
+        root.addView(card, lp);
+        currentRight = card;
+    }
+
+    /** A titled, full-height right-edge card (max 220dp wide, per the design notes). × calls closeRight(). */
+    static View rightCard(String title, View body, Runnable onClose) {
+        Context c = ctx();
+        LinearLayout outer = Ui.col(c);
+        outer.setBackground(Ui.card(c, Ui.panel(c), 14, true));
+        outer.setPadding(Ui.dp(c, 14), Ui.dp(c, 12), Ui.dp(c, 14), Ui.dp(c, 14));
+        outer.setLayoutParams(new FrameLayout.LayoutParams(Ui.dp(c, 220), FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout head = Ui.row(c);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = Ui.text(c, title, 16, Ui.text(c), true);
+        head.addView(t, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        TextView x = Ui.text(c, "✕", 16, Ui.sub(c), false);
+        x.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
+        x.setOnClickListener(v -> {
+            if (onClose != null) onClose.run();
+            else closeRight();
+        });
+        head.addView(x);
+        outer.addView(head);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(c);
+        scroll.addView(body, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        outer.addView(scroll, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1) {{ topMargin = Ui.dp(c, 10); }});
+
+        return outer;
     }
 
     /** A titled card with a × close button, w/h in dp. × calls close(). */

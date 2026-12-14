@@ -326,8 +326,10 @@ final class MapTab {
         browseSpots();
     }
 
+    /** Full right card (design notes style: no scrim, sits beside the map), not the small centered popup. */
     private void browseSpots() {
-        Panels.show(() -> {
+        Panels.close(); // drop the Spots menu popup underneath, if that's how we got here
+        Panels.showRight(() -> {
             Activity a = activity;
             LinearLayout b = Ui.col(a);
             List<String[]> spots = savedSpotEntries();
@@ -341,7 +343,7 @@ final class MapTab {
                 TextView label = Ui.text(a, s[0], 14, Ui.text(a), false);
                 label.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
                 label.setOnClickListener(v -> {
-                    Panels.close();
+                    Panels.closeRight();
                     navigateTo(new LatLng(Double.parseDouble(s[1]), Double.parseDouble(s[2])), s[0]);
                 });
                 row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
@@ -354,7 +356,7 @@ final class MapTab {
                 div.setBackgroundColor(Ui.border(a));
                 b.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
             }
-            return Panels.panel("Saved spots", b, 320, 0);
+            return Panels.rightCard("Saved spots", b, Panels::closeRight);
         });
     }
 
