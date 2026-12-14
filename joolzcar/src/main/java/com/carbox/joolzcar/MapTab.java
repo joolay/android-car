@@ -1,0 +1,360 @@
+package com.carbox.joolzcar;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.maps.CameraUpdateFactory;
+import com.google.android.gms.maps.GoogleMap;
+import com.google.android.gms.maps.StreetViewPanoramaView;
+import com.google.android.gms.maps.model.LatLng;
+import com.google.android.libraries.navigation.NavigationApi;
+import com.google.android.libraries.navigation.NavigationView;
+import com.google.android.libraries.navigation.Navigator;
+import com.google.android.libraries.navigation.Waypoint;
+import com.google.android.libraries.places.api.Places;
+import com.google.android.libraries.places.api.model.AutocompletePrediction;
+import com.google.android.libraries.places.api.model.Place;
+import com.google.android.libraries.places.api.net.FetchPlaceRequest;
+import com.google.android.libraries.places.api.net.FindAutocompletePredictionsRequest;
+import com.google.android.libraries.places.api.net.PlacesClient;
+
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * The Map tab: a real Google map with turn-by-turn navigation built in (Navigation SDK, free up to 1,000
+ * destinations a month — more than this one car will ever use), place search, and a Street View popup on
+ * long-press. v0.1: the five-button side columns from the design notes exist for Home/Work/Where to?/Recentre/
+ * Zoom/Heading; Nearby, Save spot and Traffic are simplified for now (see comments below).
+ */
+final class MapTab {
+    static final int REQ_LOCATION = 4101; // requestPermissions code MainActivity uses for the location prompt
+
+    private final MainActivity activity;
+    private final NavigationView navView;
+    private GoogleMap map;
+    private Navigator navigator;
+    private PlacesClient places;
+    private FusedLocationProviderClient fused;
+    private boolean headingUp = true;
+    private boolean navigating = false;
+    private LatLng lastKnown;
+
+    private MapTab(MainActivity a) {
+        this.activity = a;
+        this.navView = new NavigationView(a);
+    }
+
+    /** Builds the map (and starts Navigation SDK init); call lifecycle() from MainActivity's own callbacks. */
+    static MapTab create(MainActivity a, FrameLayout root) {
+        MapTab t = new MapTab(a);
+        root.addView(t.navView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        t.navView.onCreate(null);
+        t.navView.getMapAsync(map -> {
+            t.map = map;
+            map.getUiSettings().setZoomControlsEnabled(false);
+            map.getUiSettings().setCompassEnabled(false);
+            map.getUiSettings().setMyLocationButtonEnabled(false);
+            map.moveCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(-26.2041, 28.0473), 14)); // Johannesburg, until GPS reports in
+            map.setOnMapLongClickListener(t::onLongPress);
+            t.enableMyLocation();
+        });
+        t.navView.setNavigationUiEnabled(false); // plain map until guidance actually starts
+        if (!Places.isInitialized()) Places.initialize(a.getApplicationContext(), BuildConfig.MAPS_API_KEY);
+        t.places = Places.createClient(a);
+        t.fused = LocationServices.getFusedLocationProviderClient(a);
+        t.fused.getLastLocation().addOnSuccessListener(loc -> {
+            if (loc != null) t.lastKnown = new LatLng(loc.getLatitude(), loc.getLongitude());
+        });
+        t.initNavigator();
+        return t;
+    }
+
+    private void initNavigator() {
+        if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            return; // retried once permission is granted, see onPermissionResult()
+        }
+        NavigationApi.getNavigator(activity, new NavigationApi.NavigatorListener() {
+            @Override
+            public void onNavigatorReady(Navigator navigator) {
+                MapTab.this.navigator = navigator;
+                navigator.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE);
+                Trace.event("Navigator ready");
+            }
+
+            @Override
+            public void onError(int errorCode) {
+                Trace.event("Navigator not ready, code " + errorCode);
+                // NOT_AUTHORIZED / NETWORK_ERROR / LOCATION_PERMISSION_MISSING / TERMS_NOT_ACCEPTED: the owner
+                // can retry from Diagnostics once online, signed in and with location on.
+            }
+        });
+    }
+
+    /** Call from MainActivity.onRequestPermissionsResult once location is granted, to (re)start everything that needed it. */
+    void onLocationGranted() {
+        enableMyLocation();
+        if (navigator == null) initNavigator();
+    }
+
+    @SuppressWarnings("MissingPermission") // guarded by the checkSelfPermission call above
+    private void enableMyLocation() {
+        if (map == null) return;
+        if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            map.setMyLocationEnabled(true);
+        }
+    }
+
+    private void onLongPress(LatLng point) {
+        Panels.show(() -> {
+            Activity a = activity;
+            LinearLayout b = Ui.col(a);
+            b.addView(Ui.text(a, "This spot", 15, Ui.text(a), true));
+            b.addView(Ui.button(a, "Navigate here", true, () -> {
+                Panels.close();
+                navigateTo(point, "Dropped pin");
+            }), Ui.top(a, 10));
+            b.addView(Ui.button(a, "Street View", false, () -> {
+                Panels.close();
+                showStreetView(point);
+            }), Ui.top(a, 6));
+            b.addView(Ui.button(a, "Set as Home", false, () -> {
+                Prefs.put("home_lat", String.valueOf(point.latitude));
+                Prefs.put("home_lng", String.valueOf(point.longitude));
+                Toast.makeText(a, "Home set", Toast.LENGTH_SHORT).show();
+                Panels.close();
+            }), Ui.top(a, 6));
+            b.addView(Ui.button(a, "Set as Work", false, () -> {
+                Prefs.put("work_lat", String.valueOf(point.latitude));
+                Prefs.put("work_lng", String.valueOf(point.longitude));
+                Toast.makeText(a, "Work set", Toast.LENGTH_SHORT).show();
+                Panels.close();
+            }), Ui.top(a, 6));
+            return Panels.panel("Map", b, 360, 0);
+        });
+    }
+
+    // ---- turn-by-turn ----
+
+    void navigateTo(LatLng dest, String title) {
+        if (navigator == null) {
+            Toast.makeText(activity, "Navigation isn't ready yet — try again in a moment", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Waypoint waypoint;
+        try {
+            waypoint = Waypoint.builder().setLatLng(dest.latitude, dest.longitude).setTitle(title).build();
+        } catch (Exception e) {
+            Toast.makeText(activity, "Couldn't set that destination", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        navigator.setDestination(waypoint).setOnResultListener(code -> {
+            if (code == Navigator.RouteStatus.OK) {
+                navigator.startGuidance();
+                navigating = true;
+                navView.setNavigationUiEnabled(true);
+                activity.onGuidanceStarted();
+            } else {
+                Toast.makeText(activity, "Couldn't find a route (" + code + ")", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    void stopNavigating() {
+        if (navigator != null) navigator.stopGuidance();
+        navigating = false;
+        navView.setNavigationUiEnabled(false);
+    }
+
+    boolean isNavigating() {
+        return navigating;
+    }
+
+    // ---- map tool buttons ----
+
+    void recentre() {
+        if (map == null) return;
+        LatLng p = lastKnown != null ? lastKnown : map.getCameraPosition().target;
+        map.animateCamera(CameraUpdateFactory.newLatLngZoom(p, 16));
+    }
+
+    void zoomIn() {
+        if (map != null) map.animateCamera(CameraUpdateFactory.zoomIn());
+    }
+
+    void zoomOut() {
+        if (map != null) map.animateCamera(CameraUpdateFactory.zoomOut());
+    }
+
+    void toggleHeadingUp() {
+        headingUp = !headingUp;
+        Toast.makeText(activity, headingUp ? "Heading up" : "North up", Toast.LENGTH_SHORT).show();
+        // Full heading-follow needs a compass/location bearing feed into the camera; v0.1 just confirms the
+        // toggle and resets to north — tying it to live bearing is a follow-up once the box's GPS is tested.
+        if (map != null && !headingUp) map.animateCamera(CameraUpdateFactory.newCameraPosition(
+                new com.google.android.gms.maps.model.CameraPosition.Builder(map.getCameraPosition()).bearing(0).build()));
+    }
+
+    private boolean trafficOn = false;
+
+    void toggleTraffic() {
+        trafficOn = !trafficOn;
+        if (map != null) map.setTrafficEnabled(trafficOn);
+    }
+
+    void goHome() {
+        goSaved("home_lat", "home_lng", "Home");
+    }
+
+    void goWork() {
+        goSaved("work_lat", "work_lng", "Work");
+    }
+
+    private void goSaved(String latKey, String lngKey, String label) {
+        String lat = Prefs.str(latKey, ""), lng = Prefs.str(lngKey, "");
+        if (lat.isEmpty() || lng.isEmpty()) {
+            Toast.makeText(activity, label + " isn't set yet — long-press a spot on the map to set it", Toast.LENGTH_LONG).show();
+            return;
+        }
+        navigateTo(new LatLng(Double.parseDouble(lat), Double.parseDouble(lng)), label);
+    }
+
+    void saveSpot() {
+        if (map == null) return;
+        LatLng p = map.getCameraPosition().target;
+        String list = Prefs.str("saved_spots", "");
+        String entry = System.currentTimeMillis() + "," + p.latitude + "," + p.longitude;
+        Prefs.put("saved_spots", list.isEmpty() ? entry : list + ";" + entry);
+        Toast.makeText(activity, "Spot saved", Toast.LENGTH_SHORT).show();
+    }
+
+    // ---- search ("Where to?" and Nearby share the same Places Autocomplete lookup) ----
+
+    void whereTo() {
+        search(null);
+    }
+
+    void nearby(String query) {
+        search(query);
+    }
+
+    private android.os.Handler debounce = Ui.ui;
+    private Runnable pendingSearch;
+
+    private void search(String presetQuery) {
+        Panels.show(() -> {
+            Activity a = activity;
+            LinearLayout b = Ui.col(a);
+            EditText box = new EditText(a);
+            box.setHint("Where to?");
+            box.setTextColor(Ui.text(a));
+            box.setHintTextColor(Ui.sub(a));
+            if (presetQuery != null) box.setText(presetQuery);
+            b.addView(box);
+
+            LinearLayout results = Ui.col(a);
+            b.addView(results, Ui.top(a, 10));
+
+            Runnable[] run = new Runnable[1];
+            run[0] = () -> runSearch(a, box.getText().toString(), results);
+            box.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int i, int j, int k) {
+                }
+
+                public void onTextChanged(CharSequence s, int i, int j, int k) {
+                }
+
+                public void afterTextChanged(android.text.Editable s) {
+                    if (pendingSearch != null) debounce.removeCallbacks(pendingSearch);
+                    pendingSearch = run[0];
+                    debounce.postDelayed(pendingSearch, 350);
+                }
+            });
+            if (presetQuery != null) run[0].run();
+            return Panels.panel("Where to?", b, 460, 0);
+        });
+    }
+
+    private void runSearch(Activity a, String query, LinearLayout results) {
+        results.removeAllViews();
+        if (query == null || query.trim().length() < 2 || places == null) return;
+        FindAutocompletePredictionsRequest.Builder req = FindAutocompletePredictionsRequest.builder().setQuery(query);
+        if (lastKnown != null) req.setOrigin(lastKnown);
+        places.findAutocompletePredictions(req.build())
+                .addOnSuccessListener(resp -> showPredictions(a, resp.getAutocompletePredictions(), results))
+                .addOnFailureListener(e -> Trace.event("Places search failed: " + e.getMessage()));
+    }
+
+    private void showPredictions(Activity a, List<AutocompletePrediction> preds, LinearLayout results) {
+        results.removeAllViews();
+        int shown = 0;
+        for (AutocompletePrediction p : preds) {
+            if (shown++ >= 6) break;
+            TextView row = Ui.text(a, p.getFullText(null).toString(), 14, Ui.text(a), false);
+            row.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+            String placeId = p.getPlaceId();
+            String label = p.getPrimaryText(null).toString();
+            row.setOnClickListener(v -> fetchAndGo(placeId, label));
+            results.addView(row);
+            View div = new View(a);
+            div.setBackgroundColor(Ui.border(a));
+            results.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
+        }
+    }
+
+    private void fetchAndGo(String placeId, String label) {
+        FetchPlaceRequest req = FetchPlaceRequest.newInstance(placeId, Arrays.asList(Place.Field.LAT_LNG, Place.Field.NAME));
+        places.fetchPlace(req).addOnSuccessListener(resp -> {
+            Place place = resp.getPlace();
+            if (place.getLatLng() != null) {
+                Panels.close();
+                navigateTo(place.getLatLng(), place.getName() != null ? place.getName() : label);
+            }
+        }).addOnFailureListener(e -> Toast.makeText(activity, "Couldn't look up that place", Toast.LENGTH_SHORT).show());
+    }
+
+    // ---- Street View ----
+
+    private void showStreetView(LatLng point) {
+        Panels.show(() -> {
+            Activity a = activity;
+            StreetViewPanoramaView sv = new StreetViewPanoramaView(a);
+            sv.onCreate(null);
+            sv.getStreetViewPanoramaAsync(pano -> pano.setPosition(point));
+            FrameLayout wrap = new FrameLayout(a);
+            wrap.addView(sv, new FrameLayout.LayoutParams(Ui.dp(a, 480), Ui.dp(a, 320)));
+            return Panels.panel("Street View", wrap, 480, 320);
+        });
+    }
+
+    // ---- lifecycle, forwarded from MainActivity ----
+
+    void onStart() {
+        navView.onStart();
+    }
+
+    void onResume() {
+        navView.onResume();
+    }
+
+    void onPause() {
+        navView.onPause();
+    }
+
+    void onStop() {
+        navView.onStop();
+    }
+
+    void onDestroy() {
+        navView.onDestroy();
+    }
+}

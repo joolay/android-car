@@ -16,6 +16,8 @@ android {
         versionName (System.getenv('JC_VER') ?: '0.1') + '-alpha'
 
         buildConfigField 'String', 'MAPS_API_KEY', '"' + (System.getenv('MAPS_API_KEY') ?: '') + '"'
+        // Maps SDK and Navigation SDK read the key from this manifest placeholder, not from BuildConfig.
+        manifestPlaceholders = [mapsApiKey: (System.getenv('MAPS_API_KEY') ?: '')]
     }
     buildFeatures {
         buildConfig true
@@ -46,4 +48,13 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // Map, turn-by-turn navigation (free up to 1,000 destinations/month), place search and Street View —
+    // all free at this app's volume (see the project notes, 14/12/2026). One key, widened to cover all four.
+    implementation 'com.google.android.gms:play-services-maps:19.1.0'
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+    implementation 'com.google.android.libraries.navigation:navigation:6.0.0'
+    implementation 'com.google.android.libraries.places:places:3.5.0'
 }
