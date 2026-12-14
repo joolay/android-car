@@ -99,6 +99,12 @@ public final class MainActivity extends Activity {
         if (requestCode == MapTab.REQ_LOCATION) map.onLocationGranted();
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == MapTab.REQ_VOICE) map.onVoiceResult(data);
+    }
+
     /** Catches every touch anywhere on screen (map, tool buttons, panels) to restart the shared auto-close timer. */
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
@@ -232,6 +238,7 @@ public final class MainActivity extends Activity {
             showMapTools(true);
         } else {
             Panels.closeRight(); // leaving Map (if we were there) — drop its right card too
+            map.closeWhereTo();
             showMapTools(false);
             Panels.show(() -> buildStub(name), this::switchToMapFromTab);
         }
@@ -259,6 +266,7 @@ public final class MainActivity extends Activity {
     private void closeCurrentTab() {
         Panels.close();
         Panels.closeRight();
+        map.closeWhereTo();
         showMapTools(false);
         currentTab = null;
         previousTab = null;

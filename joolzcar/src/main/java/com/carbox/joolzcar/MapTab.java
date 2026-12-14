@@ -3,6 +3,7 @@ package com.carbox.joolzcar;
 import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -47,6 +48,7 @@ final class MapTab {
 
     private final MainActivity activity;
     private final NavigationView navView;
+    private FrameLayout root; // for the Where to? two-card overlay, which isn't a Panels popup
     private GoogleMap map;
     private Navigator navigator;
     private PlacesClient places;
@@ -65,6 +67,7 @@ final class MapTab {
     /** Builds the map (and starts Navigation SDK init); call lifecycle() from MainActivity's own callbacks. */
     static MapTab create(MainActivity a, FrameLayout root) {
         MapTab t = new MapTab(a);
+        t.root = root;
         root.addView(t.navView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         t.navView.onCreate(null);
         t.navView.getMapAsync(map -> {
@@ -164,6 +167,7 @@ final class MapTab {
                 navigating = true;
                 navView.setNavigationUiEnabled(true);
                 activity.onGuidanceStarted();
+                addRecent(title, dest);
             } else {
                 Toast.makeText(activity, "Couldn't find a route (" + code + ")", Toast.LENGTH_SHORT).show();
             }
@@ -325,15 +329,15 @@ final class MapTab {
         Prefs.put("saved_spots", sb.toString());
     }
 
-    // ---- search ("Where to?" and Nearby share the same Places Autocomplete lookup) ----
+    // ---- "Where to?" — two-card screen (left: recent/results + Voice/Cancel, right: Saved, Type swaps it to the keyboard)
 
     void whereTo() {
-        search(null, "Where to?", this::navigateTo);
+        openWhereTo("Where to?", this::navigateTo);
     }
 
     /** Long-press H: search and set Home, instead of a Settings address field. */
     void setHomeViaSearch() {
-        search(null, "Set Home", (latLng, name) -> {
+        openWhereTo("Set Home", (latLng, name) -> {
             Prefs.put("home_lat", String.valueOf(latLng.latitude));
             Prefs.put("home_lng", String.valueOf(latLng.longitude));
             Toast.makeText(activity, "Home set to " + name, Toast.LENGTH_SHORT).show();
@@ -342,7 +346,7 @@ final class MapTab {
 
     /** Long-press W: search and set Work. */
     void setWorkViaSearch() {
-        search(null, "Set Work", (latLng, name) -> {
+        openWhereTo("Set Work", (latLng, name) -> {
             Prefs.put("work_lat", String.valueOf(latLng.latitude));
             Prefs.put("work_lng", String.valueOf(latLng.longitude));
             Toast.makeText(activity, "Work set to " + name, Toast.LENGTH_SHORT).show();
@@ -399,115 +403,325 @@ final class MapTab {
     private android.os.Handler debounce = Ui.ui;
     private Runnable pendingSearch;
 
-    /** onPicked runs once a result is chosen and fetched — navigateTo for "Where to?", a Prefs save for Set Home/Work. */
-    private void search(String presetQuery, String title, BiConsumer<LatLng, String> onPicked) {
-        Panels.show(() -> {
-            Activity a = activity;
-            LinearLayout b = Ui.col(a);
-            EditText box = new EditText(a);
-            box.setHint("Search");
-            box.setTextColor(Ui.text(a));
-            box.setHintTextColor(Ui.sub(a));
-            if (presetQuery != null) box.setText(presetQuery);
-            b.addView(box);
+    // ---- the two-card screen itself ----
 
-            LinearLayout results = Ui.col(a);
-            b.addView(results, Ui.top(a, 10));
+    private View whereToOverlay;
+    private LinearLayout leftList, rightCard;
+    private boolean keyboardMode = false, numericMode = false;
+    private final StringBuilder typedQuery = new StringBuilder();
+    private BiConsumer<LatLng, String> whereToOnPicked;
 
-            Runnable[] run = new Runnable[1];
-            run[0] = () -> runSearch(a, box.getText().toString(), results, onPicked);
-            box.addTextChangedListener(new android.text.TextWatcher() {
-                public void beforeTextChanged(CharSequence s, int i, int j, int k) {
-                }
+    /** onPicked runs once a result is chosen — navigateTo for "Where to?", a Prefs save for Set Home/Work. */
+    private void openWhereTo(String title, BiConsumer<LatLng, String> onPicked) {
+        closeWhereTo();
+        whereToOnPicked = onPicked;
+        keyboardMode = false;
+        numericMode = false;
+        typedQuery.setLength(0);
+        Activity a = activity;
 
-                public void onTextChanged(CharSequence s, int i, int j, int k) {
-                }
+        FrameLayout overlay = new FrameLayout(a);
+        whereToOverlay = overlay;
 
-                public void afterTextChanged(android.text.Editable s) {
-                    if (pendingSearch != null) debounce.removeCallbacks(pendingSearch);
-                    pendingSearch = run[0];
-                    debounce.postDelayed(pendingSearch, 350);
-                }
-            });
-            if (presetQuery != null) run[0].run();
-            else renderFavorites(a, results, onPicked);
-            return Panels.panel(title, b, 460, 0);
-        });
+        LinearLayout left = Ui.col(a);
+        left.setBackground(Ui.card(a, Ui.panel(a), 14, true));
+        left.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 14));
+        left.addView(Ui.text(a, title, 16, Ui.text(a), true));
+        leftList = Ui.col(a);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+        scroll.addView(leftList, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        left.addView(scroll, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1) {{ topMargin = Ui.dp(a, 10); }});
+        LinearLayout footer = Ui.row(a);
+        footer.addView(Ui.button(a, "Voice", false, this::startVoiceSearch), new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        View gap = new View(a);
+        footer.addView(gap, new LinearLayout.LayoutParams(Ui.dp(a, 8), 0));
+        footer.addView(Ui.button(a, "Cancel", false, this::closeWhereTo), new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        left.addView(footer, Ui.top(a, 10));
+        FrameLayout.LayoutParams leftLp = new FrameLayout.LayoutParams(Ui.dp(a, 220), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START);
+        leftLp.topMargin = leftLp.bottomMargin = leftLp.leftMargin = Ui.dp(a, 10);
+        overlay.addView(left, leftLp);
+
+        rightCard = Ui.col(a);
+        FrameLayout.LayoutParams rightLp = new FrameLayout.LayoutParams(Ui.dp(a, 220), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END);
+        rightLp.topMargin = rightLp.bottomMargin = rightLp.rightMargin = Ui.dp(a, 10);
+        overlay.addView(rightCard, rightLp);
+        renderRightCard();
+        renderLeftResults("");
+
+        root.addView(overlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
-    /** Saved spots shown in the Where to? panel before typing (or once the query's cleared) — tap to pick, ✕ to delete. */
-    private void renderFavorites(Activity a, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
-        results.removeAllViews();
-        List<String[]> spots = savedSpotEntries();
-        if (spots.isEmpty()) return;
-        TextView header = Ui.text(a, "Saved", 12, Ui.sub(a), false);
-        header.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), Ui.dp(a, 6));
-        results.addView(header);
-        for (int i = 0; i < spots.size(); i++) {
-            String[] s = spots.get(i);
-            int idx = i;
-            LinearLayout row = Ui.row(a);
-            TextView label = Ui.text(a, s[0], 14, Ui.text(a), false);
-            label.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
-            label.setOnClickListener(v -> {
-                Panels.close();
-                onPicked.accept(new LatLng(Double.parseDouble(s[1]), Double.parseDouble(s[2])), s[0]);
-            });
-            row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
-            TextView del = Ui.text(a, "✕", 14, Ui.sub(a), false);
-            del.setPadding(Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
-            del.setOnClickListener(v -> {
-                removeSavedSpot(idx);
-                renderFavorites(a, results, onPicked);
-            });
-            row.addView(del);
-            results.addView(row);
-            View div = new View(a);
-            div.setBackgroundColor(Ui.border(a));
-            results.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
-        }
+    /** Package-private: MainActivity calls this too, to fold the overlay into the shared tab auto-close/switch logic. */
+    void closeWhereTo() {
+        if (root != null && whereToOverlay != null) root.removeView(whereToOverlay);
+        whereToOverlay = null;
+        whereToOnPicked = null;
+        leftList = null;
+        rightCard = null;
     }
 
-    private void runSearch(Activity a, String query, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
-        if (query == null || query.trim().length() < 2) {
-            renderFavorites(a, results, onPicked);
+    /** Right card: Saved spots (with a Type button) by default, or the keyboard once Type (or a letter) is tapped. */
+    private void renderRightCard() {
+        if (rightCard == null) return;
+        Activity a = activity;
+        rightCard.removeAllViews();
+        rightCard.setBackground(Ui.card(a, Ui.panel(a), 14, true));
+        rightCard.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 14));
+
+        if (!keyboardMode) {
+            LinearLayout head = Ui.row(a);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(Ui.text(a, "Saved", 15, Ui.text(a), true), new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+            TextView type = Ui.text(a, "Type", 13, Ui.accent(a), false);
+            type.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 4));
+            type.setOnClickListener(v -> {
+                keyboardMode = true;
+                renderRightCard();
+            });
+            head.addView(type);
+            rightCard.addView(head);
+
+            android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+            LinearLayout list = Ui.col(a);
+            scroll.addView(list, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+            rightCard.addView(scroll, Ui.top(a, 10));
+
+            List<String[]> spots = savedSpotEntries();
+            if (spots.isEmpty()) list.addView(Ui.text(a, "No saved spots yet", 13, Ui.sub(a), false));
+            for (int i = 0; i < spots.size(); i++) {
+                String[] s = spots.get(i);
+                int idx = i;
+                LinearLayout row = Ui.row(a);
+                TextView label = Ui.text(a, s[0], 14, Ui.text(a), false);
+                label.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+                label.setOnClickListener(v -> pick(new LatLng(Double.parseDouble(s[1]), Double.parseDouble(s[2])), s[0]));
+                row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+                TextView del = Ui.text(a, "✕", 14, Ui.sub(a), false);
+                del.setPadding(Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+                del.setOnClickListener(v -> {
+                    removeSavedSpot(idx);
+                    renderRightCard();
+                });
+                row.addView(del);
+                list.addView(row);
+                View div = new View(a);
+                div.setBackgroundColor(Ui.border(a));
+                list.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
+            }
             return;
         }
-        results.removeAllViews();
+
+        // keyboard: the typed field, then an A–Z grid (123 toggles a digit grid) — matches the drawn mockup
+        TextView field = Ui.text(a, typedQuery.toString().toUpperCase(java.util.Locale.ROOT) + "▏", 20, Ui.text(a), true);
+        field.setPadding(Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 10));
+        field.setBackground(Ui.card(a, Ui.panel2(a), 10, true));
+        rightCard.addView(field, Ui.top(a, 0));
+
+        LinearLayout grid = Ui.col(a);
+        rightCard.addView(grid, Ui.top(a, 10));
+
+        if (numericMode) {
+            String[] digits = "1234567890".split("");
+            for (int r = 0; r < 2; r++) {
+                LinearLayout row = Ui.row(a);
+                for (int c = 0; c < 5; c++) {
+                    String d = digits[r * 5 + c];
+                    row.addView(keyButton(a, d, () -> typeChar(d)), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+                }
+                grid.addView(row, Ui.top(a, 4));
+            }
+            LinearLayout last = Ui.row(a);
+            last.addView(keyButton(a, "ABC", () -> {
+                numericMode = false;
+                renderRightCard();
+            }), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+            last.addView(keyButton(a, "Space", () -> typeChar(" ")), new LinearLayout.LayoutParams(0, Ui.MATCH, 2));
+            last.addView(keyButton(a, "⌫", this::backspaceQuery), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+            grid.addView(last, Ui.top(a, 4));
+        } else {
+            String letters = "ABCDEFGHIJKLMNOPQRSTUVWXY"; // 25 — Z gets its own slot on the last row
+            for (int r = 0; r < 5; r++) {
+                LinearLayout row = Ui.row(a);
+                for (int c = 0; c < 5; c++) {
+                    String ch = String.valueOf(letters.charAt(r * 5 + c));
+                    row.addView(keyButton(a, ch, () -> typeChar(ch)), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+                }
+                grid.addView(row, Ui.top(a, 4));
+            }
+            LinearLayout last = Ui.row(a);
+            last.addView(keyButton(a, "Z", () -> typeChar("Z")), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+            last.addView(keyButton(a, "Space", () -> typeChar(" ")), new LinearLayout.LayoutParams(0, Ui.MATCH, 2));
+            last.addView(keyButton(a, "123", () -> {
+                numericMode = true;
+                renderRightCard();
+            }), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+            last.addView(keyButton(a, "⌫", this::backspaceQuery), new LinearLayout.LayoutParams(0, Ui.MATCH, 1));
+            grid.addView(last, Ui.top(a, 4));
+        }
+    }
+
+    private View keyButton(Activity a, String label, Runnable click) {
+        TextView t = Ui.text(a, label, label.length() > 1 ? 12 : 16, Ui.text(a), false);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(Ui.card(a, Ui.panel2(a), 8, false));
+        t.setOnClickListener(v -> click.run());
+        return t;
+    }
+
+    private void typeChar(String s) {
+        typedQuery.append(s);
+        afterQueryChanged();
+    }
+
+    private void backspaceQuery() {
+        if (typedQuery.length() > 0) typedQuery.setLength(typedQuery.length() - 1);
+        afterQueryChanged();
+    }
+
+    private void afterQueryChanged() {
+        renderRightCard(); // updates the typed field
+        if (pendingSearch != null) debounce.removeCallbacks(pendingSearch);
+        pendingSearch = () -> renderLeftResults(typedQuery.toString());
+        debounce.postDelayed(pendingSearch, 350);
+    }
+
+    /** Left card: recent destinations before typing, live Places predictions once there's a query. */
+    private void renderLeftResults(String query) {
+        if (leftList == null) return;
+        if (query == null || query.trim().length() < 2) {
+            renderRecents();
+            return;
+        }
         if (places == null) return;
         FindAutocompletePredictionsRequest.Builder req = FindAutocompletePredictionsRequest.builder().setQuery(query);
         if (lastKnown != null) req.setOrigin(lastKnown);
         places.findAutocompletePredictions(req.build())
-                .addOnSuccessListener(resp -> showPredictions(a, resp.getAutocompletePredictions(), results, onPicked))
+                .addOnSuccessListener(this::renderPredictions)
                 .addOnFailureListener(e -> Trace.event("Places search failed: " + e.getMessage()));
     }
 
-    private void showPredictions(Activity a, List<AutocompletePrediction> preds, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
-        results.removeAllViews();
+    private void renderRecents() {
+        if (leftList == null) return;
+        Activity a = activity;
+        leftList.removeAllViews();
+        List<String[]> recents = recentEntries();
+        if (recents.isEmpty()) {
+            leftList.addView(Ui.text(a, "No recent destinations", 13, Ui.sub(a), false));
+            return;
+        }
+        for (String[] r : recents) {
+            LatLng dest = new LatLng(Double.parseDouble(r[1]), Double.parseDouble(r[2]));
+            LinearLayout col = Ui.col(a);
+            col.setPadding(Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 10), Ui.dp(a, 10));
+            col.setBackground(Ui.card(a, Ui.panel2(a), 10, false));
+            col.addView(Ui.text(a, r[0], 15, Ui.text(a), true));
+            String sub = lastKnown != null ? String.format(java.util.Locale.ROOT, "%.1f km · %d min", distanceKm(lastKnown, dest), Math.round(distanceKm(lastKnown, dest) / 35.0 * 60)) : "";
+            if (!sub.isEmpty()) col.addView(Ui.text(a, sub, 12, Ui.sub(a), false));
+            col.setOnClickListener(v -> pick(dest, r[0]));
+            leftList.addView(col, Ui.top(a, 8));
+        }
+    }
+
+    private void renderPredictions(com.google.android.libraries.places.api.net.FindAutocompletePredictionsResponse resp) {
+        if (leftList == null) return;
+        Activity a = activity;
+        leftList.removeAllViews();
         int shown = 0;
-        for (AutocompletePrediction p : preds) {
+        for (AutocompletePrediction p : resp.getAutocompletePredictions()) {
             if (shown++ >= 6) break;
             TextView row = Ui.text(a, p.getFullText(null).toString(), 14, Ui.text(a), false);
             row.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
             String placeId = p.getPlaceId();
             String label = p.getPrimaryText(null).toString();
-            row.setOnClickListener(v -> fetchAndGo(placeId, label, onPicked));
-            results.addView(row);
+            row.setOnClickListener(v -> fetchAndGo(placeId, label, this::pick));
+            leftList.addView(row);
             View div = new View(a);
             div.setBackgroundColor(Ui.border(a));
-            results.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
+            leftList.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
         }
+    }
+
+    private void pick(LatLng dest, String label) {
+        BiConsumer<LatLng, String> onPicked = whereToOnPicked;
+        closeWhereTo();
+        if (onPicked != null) onPicked.accept(dest, label);
     }
 
     private void fetchAndGo(String placeId, String label, BiConsumer<LatLng, String> onPicked) {
         FetchPlaceRequest req = FetchPlaceRequest.newInstance(placeId, Arrays.asList(Place.Field.LAT_LNG, Place.Field.NAME));
         places.fetchPlace(req).addOnSuccessListener(resp -> {
             Place place = resp.getPlace();
-            if (place.getLatLng() != null) {
-                Panels.close();
-                onPicked.accept(place.getLatLng(), place.getName() != null ? place.getName() : label);
-            }
+            if (place.getLatLng() != null) onPicked.accept(place.getLatLng(), place.getName() != null ? place.getName() : label);
         }).addOnFailureListener(e -> Toast.makeText(activity, "Couldn't look up that place", Toast.LENGTH_SHORT).show());
+    }
+
+    // ---- voice search (left card's Voice button) ----
+
+    static final int REQ_VOICE = 4103;
+
+    private void startVoiceSearch() {
+        android.content.Intent i = new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Where to?");
+        try {
+            activity.startActivityForResult(i, REQ_VOICE);
+        } catch (Exception e) {
+            Toast.makeText(activity, "Voice search isn't available on this box", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** MainActivity forwards its onActivityResult here for REQ_VOICE. */
+    void onVoiceResult(android.content.Intent data) {
+        if (whereToOverlay == null || data == null) return;
+        java.util.ArrayList<String> r = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+        if (r == null || r.isEmpty()) return;
+        typedQuery.setLength(0);
+        typedQuery.append(r.get(0));
+        keyboardMode = true;
+        renderRightCard();
+        renderLeftResults(typedQuery.toString());
+    }
+
+    // ---- recent destinations (left card) ----
+
+    private void addRecent(String label, LatLng p) {
+        String safe = label.replace("|", "").replace(";", "");
+        List<String[]> list = new java.util.ArrayList<>(recentEntries());
+        for (java.util.Iterator<String[]> it = list.iterator(); it.hasNext(); ) {
+            if (it.next()[0].equals(safe)) it.remove(); // move an existing entry to the front instead of duplicating
+        }
+        list.add(0, new String[]{safe, String.valueOf(p.latitude), String.valueOf(p.longitude)});
+        while (list.size() > 6) list.remove(list.size() - 1);
+        StringBuilder sb = new StringBuilder();
+        for (String[] e : list) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(e[0]).append('|').append(e[1]).append(',').append(e[2]);
+        }
+        Prefs.put("recent_spots", sb.toString());
+    }
+
+    private List<String[]> recentEntries() {
+        List<String[]> out = new java.util.ArrayList<>();
+        String list = Prefs.str("recent_spots", "");
+        if (list.isEmpty()) return out;
+        for (String entry : list.split(";")) {
+            int bar = entry.indexOf('|');
+            if (bar < 0) continue;
+            String label = entry.substring(0, bar);
+            String[] latLng = entry.substring(bar + 1).split(",");
+            if (latLng.length != 2) continue;
+            out.add(new String[]{label, latLng[0], latLng[1]});
+        }
+        return out;
+    }
+
+    /** Straight-line distance — a stand-in for a real route distance, which would need a Directions/Routes call per row. */
+    private static double distanceKm(LatLng a, LatLng b) {
+        double R = 6371;
+        double dLat = Math.toRadians(b.latitude - a.latitude), dLon = Math.toRadians(b.longitude - a.longitude);
+        double la1 = Math.toRadians(a.latitude), la2 = Math.toRadians(b.latitude);
+        double h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * R * Math.asin(Math.sqrt(h));
     }
 
     // ---- Street View ----
