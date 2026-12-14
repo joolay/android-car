@@ -117,18 +117,27 @@ public final class MainActivity extends Activity {
     }
 
     private View toolButton(String label, Runnable click) {
+        return toolButton(label, click, null);
+    }
+
+    private View toolButton(String label, Runnable click, Runnable longClick) {
         TextView t = Ui.text(this, label, 16, Ui.text(this), false);
         t.setGravity(Gravity.CENTER);
         t.setWidth(Ui.dp(this, 40));
         t.setHeight(Ui.dp(this, 40));
         t.setBackground(Ui.card(this, Ui.panel(this), 10, true));
         t.setOnClickListener(v -> click.run());
+        if (longClick != null) t.setOnLongClickListener(v -> {
+            longClick.run();
+            return true;
+        });
         return t;
     }
 
     private void buildLeftTools() {
-        leftTools.addView(toolButton("H", map::goHome), Ui.top(this, 0));
-        leftTools.addView(toolButton("W", map::goWork), Ui.top(this, 8));
+        // Long-press H/W to search and set that location — there's no separate Settings field for it.
+        leftTools.addView(toolButton("H", map::goHome, map::setHomeViaSearch), Ui.top(this, 0));
+        leftTools.addView(toolButton("W", map::goWork, map::setWorkViaSearch), Ui.top(this, 8));
         leftTools.addView(toolButton("?", map::whereTo), Ui.top(this, 8));
         leftTools.addView(toolButton("⛽", map::nearbyPicker), Ui.top(this, 8)); // fuel pump glyph — opens the category picker
         leftTools.addView(toolButton("📍", map::spotsMenu), Ui.top(this, 8)); // pin glyph — save or browse saved spots

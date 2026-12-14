@@ -34,6 +34,7 @@ import com.google.android.libraries.places.api.net.PlacesClient;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiConsumer;
 
 /**
  * The Map tab: a real Google map with turn-by-turn navigation built in (Navigation SDK, free up to 1,000
@@ -360,7 +361,25 @@ final class MapTab {
     // ---- search ("Where to?" and Nearby share the same Places Autocomplete lookup) ----
 
     void whereTo() {
-        search(null);
+        search(null, "Where to?", this::navigateTo);
+    }
+
+    /** Long-press H: search and set Home, instead of a Settings address field. */
+    void setHomeViaSearch() {
+        search(null, "Set Home", (latLng, name) -> {
+            Prefs.put("home_lat", String.valueOf(latLng.latitude));
+            Prefs.put("home_lng", String.valueOf(latLng.longitude));
+            Toast.makeText(activity, "Home set to " + name, Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    /** Long-press W: search and set Work. */
+    void setWorkViaSearch() {
+        search(null, "Set Work", (latLng, name) -> {
+            Prefs.put("work_lat", String.valueOf(latLng.latitude));
+            Prefs.put("work_lng", String.valueOf(latLng.longitude));
+            Toast.makeText(activity, "Work set to " + name, Toast.LENGTH_SHORT).show();
+        });
     }
 
     /** Nearby categories from the design notes — no EV charging, by the owner's earlier call. */
@@ -405,7 +424,7 @@ final class MapTab {
                         return;
                     }
                     AutocompletePrediction top = preds.get(0);
-                    fetchAndGo(top.getPlaceId(), top.getPrimaryText(null).toString());
+                    fetchAndGo(top.getPlaceId(), top.getPrimaryText(null).toString(), this::navigateTo);
                 })
                 .addOnFailureListener(e -> Trace.event("Nearby search failed: " + e.getMessage()));
     }
@@ -413,12 +432,13 @@ final class MapTab {
     private android.os.Handler debounce = Ui.ui;
     private Runnable pendingSearch;
 
-    private void search(String presetQuery) {
+    /** onPicked runs once a result is chosen and fetched — navigateTo for "Where to?", a Prefs save for Set Home/Work. */
+    private void search(String presetQuery, String title, BiConsumer<LatLng, String> onPicked) {
         Panels.show(() -> {
             Activity a = activity;
             LinearLayout b = Ui.col(a);
             EditText box = new EditText(a);
-            box.setHint("Where to?");
+            box.setHint("Search");
             box.setTextColor(Ui.text(a));
             box.setHintTextColor(Ui.sub(a));
             if (presetQuery != null) box.setText(presetQuery);
@@ -428,7 +448,7 @@ final class MapTab {
             b.addView(results, Ui.top(a, 10));
 
             Runnable[] run = new Runnable[1];
-            run[0] = () -> runSearch(a, box.getText().toString(), results);
+            run[0] = () -> runSearch(a, box.getText().toString(), results, onPicked);
             box.addTextChangedListener(new android.text.TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int i, int j, int k) {
                 }
@@ -443,21 +463,21 @@ final class MapTab {
                 }
             });
             if (presetQuery != null) run[0].run();
-            return Panels.panel("Where to?", b, 460, 0);
+            return Panels.panel(title, b, 460, 0);
         });
     }
 
-    private void runSearch(Activity a, String query, LinearLayout results) {
+    private void runSearch(Activity a, String query, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
         results.removeAllViews();
         if (query == null || query.trim().length() < 2 || places == null) return;
         FindAutocompletePredictionsRequest.Builder req = FindAutocompletePredictionsRequest.builder().setQuery(query);
         if (lastKnown != null) req.setOrigin(lastKnown);
         places.findAutocompletePredictions(req.build())
-                .addOnSuccessListener(resp -> showPredictions(a, resp.getAutocompletePredictions(), results))
+                .addOnSuccessListener(resp -> showPredictions(a, resp.getAutocompletePredictions(), results, onPicked))
                 .addOnFailureListener(e -> Trace.event("Places search failed: " + e.getMessage()));
     }
 
-    private void showPredictions(Activity a, List<AutocompletePrediction> preds, LinearLayout results) {
+    private void showPredictions(Activity a, List<AutocompletePrediction> preds, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
         results.removeAllViews();
         int shown = 0;
         for (AutocompletePrediction p : preds) {
@@ -466,7 +486,7 @@ final class MapTab {
             row.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
             String placeId = p.getPlaceId();
             String label = p.getPrimaryText(null).toString();
-            row.setOnClickListener(v -> fetchAndGo(placeId, label));
+            row.setOnClickListener(v -> fetchAndGo(placeId, label, onPicked));
             results.addView(row);
             View div = new View(a);
             div.setBackgroundColor(Ui.border(a));
@@ -474,13 +494,13 @@ final class MapTab {
         }
     }
 
-    private void fetchAndGo(String placeId, String label) {
+    private void fetchAndGo(String placeId, String label, BiConsumer<LatLng, String> onPicked) {
         FetchPlaceRequest req = FetchPlaceRequest.newInstance(placeId, Arrays.asList(Place.Field.LAT_LNG, Place.Field.NAME));
         places.fetchPlace(req).addOnSuccessListener(resp -> {
             Place place = resp.getPlace();
             if (place.getLatLng() != null) {
                 Panels.close();
-                navigateTo(place.getLatLng(), place.getName() != null ? place.getName() : label);
+                onPicked.accept(place.getLatLng(), place.getName() != null ? place.getName() : label);
             }
         }).addOnFailureListener(e -> Toast.makeText(activity, "Couldn't look up that place", Toast.LENGTH_SHORT).show());
     }
