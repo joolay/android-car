@@ -11,8 +11,9 @@ import android.widget.TextView;
 import java.util.function.Supplier;
 
 /**
- * Shows one panel at a time over the home screen, in a dimmed scrim. v0.1: closes only on tapping the
- * scrim or the × — the shared 8-second auto-close countdown ring (see the design notes) is a follow-up.
+ * Shows one panel at a time over the home screen, in a dimmed scrim. The scrim tap and the × both close
+ * by default; a caller (MainActivity, for its tab panels) can override either — see show() and panel().
+ * The shared 8-second auto-close timer lives in MainActivity, since it has to cover the Map tools too.
  */
 final class Panels {
     private static FrameLayout root;
@@ -38,14 +39,22 @@ final class Panels {
         current = null;
     }
 
-    /** builder returns the panel's own card view (use panel() to build one). */
+    /** builder returns the panel's own card view (use panel() to build one). Scrim tap closes. */
     static void show(Supplier<View> builder) {
+        show(builder, null);
+    }
+
+    /** onBackgroundTap, if given, runs instead of the default close() when the scrim itself is tapped. */
+    static void show(Supplier<View> builder, Runnable onBackgroundTap) {
         close();
         Context c = root.getContext();
         FrameLayout scrim = new FrameLayout(c);
         scrim.setBackgroundColor(Color.argb(140, 0, 0, 0));
         scrim.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        scrim.setOnClickListener(v -> close());
+        scrim.setOnClickListener(v -> {
+            if (onBackgroundTap != null) onBackgroundTap.run();
+            else close();
+        });
         View card = builder.get();
         FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) card.getLayoutParams();
         if (cp == null) cp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
@@ -54,8 +63,13 @@ final class Panels {
         current = scrim;
     }
 
-    /** A titled card with a × close button, w/h in dp. */
+    /** A titled card with a × close button, w/h in dp. × calls close(). */
     static View panel(String title, View body, int w, int h) {
+        return panel(title, body, w, h, null);
+    }
+
+    /** onClose, if given, runs instead of the default close() when × is tapped. */
+    static View panel(String title, View body, int w, int h, Runnable onClose) {
         Context c = ctx();
         LinearLayout outer = Ui.col(c);
         outer.setBackground(Ui.card(c, Ui.panel(c), 14, true));
@@ -68,7 +82,10 @@ final class Panels {
         head.addView(t, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
         TextView x = Ui.text(c, "✕", 16, Ui.sub(c), false);
         x.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
-        x.setOnClickListener(v -> close());
+        x.setOnClickListener(v -> {
+            if (onClose != null) onClose.run();
+            else close();
+        });
         head.addView(x);
         outer.addView(head);
 

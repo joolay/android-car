@@ -13,6 +13,11 @@ import android.widget.TextView;
 /**
  * Home screen: the live map (with turn-by-turn navigation) is always the background. The bottom tab bar,
  * settings gear and the Map tab's tool columns (five buttons a side, from the design notes) are real.
+ *
+ * Tabs share one 8-second-after-last-touch auto-close timer (design notes). Pinning a tab (the pin icon,
+ * top right, replacing the settings gear while a tab is open) keeps it open past the timeout. Tapping the
+ * map background while another tab is open switches to Map instead of just closing it; if that tab was
+ * pinned, Map hands back to it on the next timeout — otherwise the timeout just closes to no tab open.
  */
 public final class MainActivity extends Activity {
     static MainActivity I;
@@ -20,7 +25,16 @@ public final class MainActivity extends Activity {
     private MapTab map;
     private LinearLayout leftTools, rightTools;
     private View exitNav;
-    private boolean toolsShown = false;
+    private View pinIcon;
+    private View settingsGear;
+
+    private static final long AUTO_CLOSE_MS = 8000;
+    private final android.os.Handler autoClose = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable autoCloseRunnable = this::onAutoCloseTimeout;
+    private final java.util.Map<String, Boolean> pinned = new java.util.HashMap<>();
+    private String currentTab = null; // null, "Map", "Spotify", "Phone", "Assistant", "Apps"
+    private String previousTab = null; // set only by switchToMapFromTab(), for the timeout hand-back
+    private boolean previousPinned = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,7 +65,12 @@ public final class MainActivity extends Activity {
         root.addView(exitNav, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START) {{ topMargin = Ui.dp(MainActivity.this, 10); leftMargin = Ui.dp(MainActivity.this, 10); }});
 
-        root.addView(settingsGear(), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+        settingsGear = settingsGear();
+        pinIcon = pinIcon();
+        pinIcon.setVisibility(View.GONE);
+        root.addView(settingsGear, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END) {{ topMargin = Ui.dp(MainActivity.this, 10); rightMargin = Ui.dp(MainActivity.this, 10); }});
+        root.addView(pinIcon, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END) {{ topMargin = Ui.dp(MainActivity.this, 10); rightMargin = Ui.dp(MainActivity.this, 10); }});
 
         root.addView(tabBar(), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -78,6 +97,13 @@ public final class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == MapTab.REQ_LOCATION) map.onLocationGranted();
+    }
+
+    /** Catches every touch anywhere on screen (map, tool buttons, panels) to restart the shared auto-close timer. */
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (ev.getAction() == android.view.MotionEvent.ACTION_DOWN && currentTab != null) restartAutoClose();
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
@@ -170,23 +196,116 @@ public final class MainActivity extends Activity {
         return g;
     }
 
+    /** Top-right icon shown only while a tab is open (replaces the settings gear there). Tap to pin/unpin. */
+    private View pinIcon() {
+        TextView p = Ui.text(this, "📌", 16, Ui.sub(this), false);
+        p.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        p.setBackground(Ui.card(this, Ui.panel(this), 10, true));
+        p.setOnClickListener(v -> togglePinCurrent());
+        return p;
+    }
+
     private View tabBar() {
         LinearLayout bar = Ui.row(this);
         bar.setBackground(Ui.card(this, Ui.panel(this), 18, true));
         bar.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        bar.addView(tab("Map", this::toggleMapTools));
-        bar.addView(tab("Spotify", () -> stub("Spotify")));
-        bar.addView(tab("☎", () -> stub("Phone"))); // green circular phone icon, per the design notes — simple glyph for now
-        bar.addView(tab("Assistant", () -> stub("Assistant")));
-        bar.addView(tab("Apps", () -> stub("Apps")));
+        bar.addView(tab("Map", () -> selectTab("Map")));
+        bar.addView(tab("Spotify", () -> selectTab("Spotify")));
+        bar.addView(tab("☎", () -> selectTab("Phone"))); // green circular phone icon, per the design notes — simple glyph for now
+        bar.addView(tab("Assistant", () -> selectTab("Assistant")));
+        bar.addView(tab("Apps", () -> selectTab("Apps")));
         return bar;
     }
 
-    private void toggleMapTools() {
+    /** Tab bar tap: open it, or close it if it's already the open one. */
+    private void selectTab(String name) {
+        if (name.equals(currentTab)) closeCurrentTab();
+        else openTab(name);
+    }
+
+    /** Opens a tab outright — an explicit choice, so any pending timeout hand-back is dropped. */
+    private void openTab(String name) {
+        previousTab = null;
+        previousPinned = false;
+        if ("Map".equals(name)) {
+            Panels.close();
+            showMapTools(true);
+        } else {
+            showMapTools(false);
+            Panels.show(() -> buildStub(name), this::switchToMapFromTab);
+        }
+        currentTab = name;
+        updatePinIcon();
+        restartAutoClose();
+    }
+
+    /** Tapping the map background while another tab is open: switch to Map instead of just closing it. */
+    private void switchToMapFromTab() {
+        if (currentTab == null || "Map".equals(currentTab)) {
+            Panels.close();
+            return;
+        }
+        previousTab = currentTab;
+        previousPinned = Boolean.TRUE.equals(pinned.get(currentTab));
         Panels.close();
-        toolsShown = !toolsShown;
-        leftTools.setVisibility(toolsShown ? View.VISIBLE : View.GONE);
-        rightTools.setVisibility(toolsShown ? View.VISIBLE : View.GONE);
+        showMapTools(true);
+        currentTab = "Map";
+        updatePinIcon();
+        restartAutoClose();
+    }
+
+    /** Closes whatever tab is open — panel or Map tools — back to no tab open. */
+    private void closeCurrentTab() {
+        Panels.close();
+        showMapTools(false);
+        currentTab = null;
+        previousTab = null;
+        previousPinned = false;
+        updatePinIcon();
+        autoClose.removeCallbacks(autoCloseRunnable);
+    }
+
+    private void showMapTools(boolean show) {
+        leftTools.setVisibility(show ? View.VISIBLE : View.GONE);
+        rightTools.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private void togglePinCurrent() {
+        if (currentTab == null) return;
+        pinned.put(currentTab, !Boolean.TRUE.equals(pinned.get(currentTab)));
+        updatePinIcon();
+    }
+
+    private void updatePinIcon() {
+        boolean open = currentTab != null;
+        pinIcon.setVisibility(open ? View.VISIBLE : View.GONE);
+        settingsGear.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (open) {
+            boolean isPinned = Boolean.TRUE.equals(pinned.get(currentTab));
+            ((TextView) pinIcon).setTextColor(isPinned ? Ui.accent(this) : Ui.sub(this));
+        }
+    }
+
+    private void restartAutoClose() {
+        autoClose.removeCallbacks(autoCloseRunnable);
+        if (currentTab != null) autoClose.postDelayed(autoCloseRunnable, AUTO_CLOSE_MS);
+    }
+
+    /** Fires 8 seconds after the last touch while a tab is open. */
+    private void onAutoCloseTimeout() {
+        if (currentTab == null) return;
+        if (Boolean.TRUE.equals(pinned.get(currentTab))) return; // pinned tabs stay open past the timeout
+        if ("Map".equals(currentTab) && previousTab != null) {
+            String back = previousTab;
+            boolean backPinned = previousPinned;
+            previousTab = null;
+            previousPinned = false;
+            if (backPinned) {
+                openTab(back);
+                return;
+            }
+        }
+        closeCurrentTab();
     }
 
     /** MapTab calls this once guidance actually starts, so the Stop button appears without needing the Map tab tapped. */
@@ -201,11 +320,9 @@ public final class MainActivity extends Activity {
         return t;
     }
 
-    private void stub(String name) {
-        Panels.show(() -> {
-            LinearLayout b = Ui.col(this);
-            b.addView(Ui.text(this, "Not built yet.", 13, Ui.sub(this), false));
-            return Panels.panel(name, b, 420, 0);
-        });
+    private View buildStub(String name) {
+        LinearLayout b = Ui.col(this);
+        b.addView(Ui.text(this, "Not built yet.", 13, Ui.sub(this), false));
+        return Panels.panel(name, b, 420, 0, this::closeCurrentTab);
     }
 }
