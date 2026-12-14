@@ -135,17 +135,9 @@ final class MapTab {
                 Panels.close();
                 showStreetView(point);
             }), Ui.top(a, 6));
-            b.addView(Ui.button(a, "Set as Home", false, () -> {
-                Prefs.put("home_lat", String.valueOf(point.latitude));
-                Prefs.put("home_lng", String.valueOf(point.longitude));
-                Toast.makeText(a, "Home set", Toast.LENGTH_SHORT).show();
+            b.addView(Ui.button(a, "Save spot", false, () -> {
                 Panels.close();
-            }), Ui.top(a, 6));
-            b.addView(Ui.button(a, "Set as Work", false, () -> {
-                Prefs.put("work_lat", String.valueOf(point.latitude));
-                Prefs.put("work_lng", String.valueOf(point.longitude));
-                Toast.makeText(a, "Work set", Toast.LENGTH_SHORT).show();
-                Panels.close();
+                promptSaveSpot(point);
             }), Ui.top(a, 6));
             return Panels.panel("Map", b, 360, 0);
         });
@@ -270,15 +262,15 @@ final class MapTab {
         Panels.show(() -> {
             Activity a = activity;
             LinearLayout b = Ui.col(a);
-            b.addView(Ui.button(a, "Save this spot", true, this::promptSaveSpot));
+            b.addView(Ui.button(a, "Save this spot", true, () -> {
+                if (map != null) promptSaveSpot(map.getCameraPosition().target);
+            }));
             b.addView(Ui.button(a, "Saved spots", false, this::browseSpots), Ui.top(a, 8));
             return Panels.panel("Spots", b, 300, 0);
         });
     }
 
-    private void promptSaveSpot() {
-        if (map == null) return;
-        LatLng p = map.getCameraPosition().target;
+    private void promptSaveSpot(LatLng p) {
         Panels.show(() -> {
             Activity a = activity;
             LinearLayout b = Ui.col(a);
