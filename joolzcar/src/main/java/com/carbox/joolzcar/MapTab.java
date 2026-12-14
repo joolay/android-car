@@ -135,7 +135,7 @@ final class MapTab {
                 Panels.close();
                 showStreetView(point);
             }), Ui.top(a, 6));
-            b.addView(Ui.button(a, "Save spot", false, () -> {
+            b.addView(Ui.button(a, "Save Location", false, () -> {
                 Panels.close();
                 promptSaveSpot(point);
             }), Ui.top(a, 6));
@@ -262,7 +262,7 @@ final class MapTab {
         Panels.show(() -> {
             Activity a = activity;
             LinearLayout b = Ui.col(a);
-            b.addView(Ui.button(a, "Save this spot", true, () -> {
+            b.addView(Ui.button(a, "Save Location", true, () -> {
                 if (map != null) promptSaveSpot(map.getCameraPosition().target);
             }));
             b.addView(Ui.button(a, "Saved spots", false, this::browseSpots), Ui.top(a, 8));
@@ -286,7 +286,7 @@ final class MapTab {
                 Panels.close();
                 Toast.makeText(activity, "Saved", Toast.LENGTH_SHORT).show();
             }), Ui.top(a, 10));
-            return Panels.panel("Save spot", b, 320, 0);
+            return Panels.panel("Save Location", b, 320, 0);
         });
     }
 
