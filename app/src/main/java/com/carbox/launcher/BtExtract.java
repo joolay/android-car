@@ -26,8 +26,8 @@ import java.util.zip.ZipOutputStream;
  * drives the second Bluetooth chip. Only the manifest, code and native libraries go, not the pictures.
  */
 final class BtExtract {
-    private static final String DONE = "btx_sent";
-    private static final int PART = 12 * 1024 * 1024, MAX_PARTS = 6; // ntfy: 15 MB a file, 100 MB in all
+    private static final String DONE = "btx_sent", SENT = "btx_parts"; // SENT: parts already uploaded
+    private static final int PART = 2000000, MAX_PARTS = 40; // ntfy.sh: 2 MB a file, 20 MB held at a time
     private static int tries;
 
     private BtExtract() {
@@ -42,7 +42,7 @@ final class BtExtract {
     private static void run(Context app) {
         Net.bg(() -> {
             try {
-                Progress.show(app, "Packing BT Phone app", -1);
+                Progress.show(app, "Preparing BT Phone app", -1);
                 send(app);
                 Progress.hide();
                 Prefs.put(DONE, true);
@@ -51,7 +51,7 @@ final class BtExtract {
             } catch (Exception e) { // no internet yet: again in a minute, and at the next start
                 Trace.event(app, "BT Phone app not sent: " + e);
                 Progress.hide();
-                if (tries < 9) Ui.ui.post(() -> android.widget.Toast.makeText(app, "BT Phone app not sent, trying again in a minute",
+                if (tries < 9) Ui.ui.post(() -> android.widget.Toast.makeText(app, "BT Phone app: stopped, carrying on in a minute",
                         android.widget.Toast.LENGTH_LONG).show());
                 if (++tries < 10) Ui.ui.postDelayed(() -> run(app), 60000);
             }
@@ -59,82 +59,101 @@ final class BtExtract {
     }
 
     private static void send(Context app) throws Exception {
-        PackageManager pm = app.getPackageManager();
-        List<String> names = new ArrayList<>();
-        names.add("com.carsyso.bluetooth");
-        for (ApplicationInfo a : pm.getInstalledApplications(0))
-            if (a.packageName.startsWith("com.carsyso.") && !names.contains(a.packageName)) names.add(a.packageName);
-        File zip = new File(app.getCacheDir(), "btphone.zip");
-        StringBuilder info = new StringBuilder();
-        try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(zip))) {
-            for (String p : names) {
-                try {
-                    add(z, pm, p, info);
-                } catch (PackageManager.NameNotFoundException e) {
-                    info.append(p).append(": not found\n");
-                }
-            }
-            z.putNextEntry(new ZipEntry("info.txt"));
-            z.write(info.toString().getBytes("UTF-8"));
-            z.closeEntry();
+        // kept until every part is away, so a later try carries on with the same bytes
+        File zip = new File(app.getFilesDir(), "btphone.zip");
+        if (!zip.exists()) {
+            pack(app, zip);
+            Prefs.put(SENT, 0);
         }
         int parts = (int) Math.min(MAX_PARTS, (zip.length() + PART - 1) / PART);
-        try (InputStream in = new FileInputStream(zip)) {
+        long total = Math.min(zip.length(), (long) parts * PART);
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(zip, "r")) {
             byte[] buf = new byte[65536];
-            long left = zip.length(), sent = 0;
-            int shown = -1;
-            for (int i = 1; i <= parts; i++) {
-                int size = (int) Math.min(PART, left);
-                left -= size;
+            for (int i = Prefs.num(SENT, 0); i < parts; i++) {
+                long from = (long) i * PART;
+                int size = (int) Math.min(PART, total - from);
+                in.seek(from);
+                Progress.show(app, "Sending BT Phone app, part " + (i + 1) + " of " + parts, (int) (from * 100 / total));
                 java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL("https://ntfy.sh/" + About.TOPIC).openConnection();
                 h.setRequestMethod("PUT");
                 h.setDoOutput(true);
                 h.setConnectTimeout(20000);
                 h.setReadTimeout(180000);
-                h.setRequestProperty("Filename", "btphone-part" + i + "of" + parts + ".bin");
+                h.setRequestProperty("Filename", "btphone-part" + (i + 1) + "of" + parts + ".bin");
                 h.setRequestProperty("Title", "BT Phone app");
                 h.setFixedLengthStreamingMode(size);
                 try (OutputStream o = h.getOutputStream()) {
                     for (int n, todo = size; todo > 0 && (n = in.read(buf, 0, Math.min(buf.length, todo))) > 0; todo -= n)
-                    {
                         o.write(buf, 0, n);
-                        sent += n;
-                        int pct = (int) (sent * 99 / Math.max(1, zip.length())); // 100 only once ntfy has answered
-                        if (pct != shown) Progress.show(app, "Sending BT Phone app", shown = pct);
-                    }
                 }
                 int code = h.getResponseCode();
                 h.disconnect();
                 if (code < 200 || code >= 300) throw new IOException("ntfy answered " + code);
+                Prefs.put(SENT, i + 1);
+                tries = 0;
+                Trace.event(app, "BT Phone app part " + (i + 1) + " of " + parts + " sent");
             }
         }
         //noinspection ResultOfMethodCallIgnored
         zip.delete();
     }
 
-    private static void add(ZipOutputStream z, PackageManager pm, String p, StringBuilder info) throws Exception {
+    /** The most useful first (manifests and code, then native libraries, then the rest), so a part upload still helps. */
+    private static void pack(Context app, File zip) throws Exception {
+        PackageManager pm = app.getPackageManager();
+        List<String> names = new ArrayList<>();
+        names.add("com.carsyso.bluetooth");
+        for (ApplicationInfo a : pm.getInstalledApplications(0))
+            if (a.packageName.startsWith("com.carsyso.") && !names.contains(a.packageName)) names.add(a.packageName);
+        File tmp = new File(zip.getPath() + ".tmp");
+        StringBuilder info = new StringBuilder();
+        try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(tmp))) {
+            for (int pass = 0; pass < 3; pass++) {
+                for (String p : names) {
+                    try {
+                        add(z, pm, p, info, pass);
+                    } catch (PackageManager.NameNotFoundException e) {
+                        if (pass == 0) info.append(p).append(": not found\n");
+                    }
+                }
+                if (pass != 1) { // early, in case only the first parts arrive; again with the file list
+                    z.putNextEntry(new ZipEntry(pass == 0 ? "info.txt" : "files.txt"));
+                    z.write(info.toString().getBytes("UTF-8"));
+                    z.closeEntry();
+                }
+            }
+        }
+        if (!tmp.renameTo(zip)) throw new IOException("could not keep the packed file");
+    }
+
+    private static void add(ZipOutputStream z, PackageManager pm, String p, StringBuilder info, int pass) throws Exception {
         PackageInfo i = pm.getPackageInfo(p, PackageManager.GET_ACTIVITIES | PackageManager.GET_SERVICES
                 | PackageManager.GET_RECEIVERS | PackageManager.GET_PROVIDERS | PackageManager.GET_PERMISSIONS);
         File apk = new File(i.applicationInfo.sourceDir);
-        info.append("== ").append(p).append(' ').append(i.versionName).append(" uid=").append(i.applicationInfo.uid)
-                .append(" shared=").append(i.sharedUserId).append(' ').append(apk).append(' ').append(apk.length()).append('\n');
-        if (i.requestedPermissions != null) for (String s : i.requestedPermissions) info.append("uses ").append(s).append('\n');
-        list(info, "activity", i.activities);
-        list(info, "service", i.services);
-        list(info, "receiver", i.receivers);
-        list(info, "provider", i.providers);
-        try (ZipFile f = new ZipFile(apk)) {
+        if (pass == 0) {
+            info.append("== ").append(p).append(' ').append(i.versionName).append(" uid=").append(i.applicationInfo.uid)
+                    .append(" shared=").append(i.sharedUserId).append(' ').append(apk).append(' ').append(apk.length()).append('\n');
+            if (i.requestedPermissions != null) for (String s : i.requestedPermissions) info.append("uses ").append(s).append('\n');
+            list(info, "activity", i.activities);
+            list(info, "service", i.services);
+            list(info, "receiver", i.receivers);
+            list(info, "provider", i.providers);
+        }
+        if (pass < 2) try (ZipFile f = new ZipFile(apk)) {
             for (Enumeration<? extends ZipEntry> en = f.entries(); en.hasMoreElements(); ) {
                 ZipEntry e = en.nextElement();
                 String n = e.getName();
-                if (!n.equals("AndroidManifest.xml") && !n.endsWith(".dex") && !n.startsWith("lib/")) continue;
+                boolean wanted = pass == 0 ? n.equals("AndroidManifest.xml") || n.endsWith(".dex") : n.startsWith("lib/");
+                if (!wanted) continue;
                 z.putNextEntry(new ZipEntry(p + "/" + n));
                 try (InputStream in = f.getInputStream(e)) {
                     copy(in, z);
                 }
                 z.closeEntry();
             }
+            return;
         }
+        if (pass != 2) return;
         // built-in apps often keep their code and libraries beside the apk, not inside it
         File dir = apk.getParentFile();
         if (dir != null && dir.getPath().contains(p.substring(p.lastIndexOf('.') + 1))) beside(z, dir, p + "/dir", apk, info);
