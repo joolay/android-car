@@ -266,7 +266,7 @@ final class MapTab {
             b.addView(Ui.button(a, "Save Location", true, () -> {
                 if (map != null) promptSaveSpot(map.getCameraPosition().target);
             }));
-            b.addView(Ui.button(a, "Saved spots", false, this::browseSpots), Ui.top(a, 8));
+            b.addView(Ui.button(a, "Saved spots", false, this::whereTo), Ui.top(a, 8));
             return Panels.panel("Spots", b, 300, 0);
         });
     }
@@ -323,41 +323,6 @@ final class MapTab {
             sb.append(s[0]).append('|').append(s[1]).append(',').append(s[2]);
         }
         Prefs.put("saved_spots", sb.toString());
-        browseSpots();
-    }
-
-    /** Full right card (design notes style: no scrim, sits beside the map), not the small centered popup. */
-    private void browseSpots() {
-        Panels.close(); // drop the Spots menu popup underneath, if that's how we got here
-        Panels.showRight(() -> {
-            Activity a = activity;
-            LinearLayout b = Ui.col(a);
-            List<String[]> spots = savedSpotEntries();
-            if (spots.isEmpty()) {
-                b.addView(Ui.text(a, "No saved spots yet", 14, Ui.sub(a), false));
-            }
-            for (int i = 0; i < spots.size(); i++) {
-                String[] s = spots.get(i);
-                int idx = i;
-                LinearLayout row = Ui.row(a);
-                TextView label = Ui.text(a, s[0], 14, Ui.text(a), false);
-                label.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
-                label.setOnClickListener(v -> {
-                    Panels.closeRight();
-                    navigateTo(new LatLng(Double.parseDouble(s[1]), Double.parseDouble(s[2])), s[0]);
-                });
-                row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
-                TextView del = Ui.text(a, "✕", 14, Ui.sub(a), false);
-                del.setPadding(Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
-                del.setOnClickListener(v -> removeSavedSpot(idx));
-                row.addView(del);
-                b.addView(row);
-                View div = new View(a);
-                div.setBackgroundColor(Ui.border(a));
-                b.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
-            }
-            return Panels.rightCard("Saved spots", b, Panels::closeRight);
-        });
     }
 
     // ---- search ("Where to?" and Nearby share the same Places Autocomplete lookup) ----
@@ -465,13 +430,51 @@ final class MapTab {
                 }
             });
             if (presetQuery != null) run[0].run();
+            else renderFavorites(a, results, onPicked);
             return Panels.panel(title, b, 460, 0);
         });
     }
 
-    private void runSearch(Activity a, String query, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
+    /** Saved spots shown in the Where to? panel before typing (or once the query's cleared) — tap to pick, ✕ to delete. */
+    private void renderFavorites(Activity a, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
         results.removeAllViews();
-        if (query == null || query.trim().length() < 2 || places == null) return;
+        List<String[]> spots = savedSpotEntries();
+        if (spots.isEmpty()) return;
+        TextView header = Ui.text(a, "Saved", 12, Ui.sub(a), false);
+        header.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), Ui.dp(a, 6));
+        results.addView(header);
+        for (int i = 0; i < spots.size(); i++) {
+            String[] s = spots.get(i);
+            int idx = i;
+            LinearLayout row = Ui.row(a);
+            TextView label = Ui.text(a, s[0], 14, Ui.text(a), false);
+            label.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+            label.setOnClickListener(v -> {
+                Panels.close();
+                onPicked.accept(new LatLng(Double.parseDouble(s[1]), Double.parseDouble(s[2])), s[0]);
+            });
+            row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+            TextView del = Ui.text(a, "✕", 14, Ui.sub(a), false);
+            del.setPadding(Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+            del.setOnClickListener(v -> {
+                removeSavedSpot(idx);
+                renderFavorites(a, results, onPicked);
+            });
+            row.addView(del);
+            results.addView(row);
+            View div = new View(a);
+            div.setBackgroundColor(Ui.border(a));
+            results.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
+        }
+    }
+
+    private void runSearch(Activity a, String query, LinearLayout results, BiConsumer<LatLng, String> onPicked) {
+        if (query == null || query.trim().length() < 2) {
+            renderFavorites(a, results, onPicked);
+            return;
+        }
+        results.removeAllViews();
+        if (places == null) return;
         FindAutocompletePredictionsRequest.Builder req = FindAutocompletePredictionsRequest.builder().setQuery(query);
         if (lastKnown != null) req.setOrigin(lastKnown);
         places.findAutocompletePredictions(req.build())
