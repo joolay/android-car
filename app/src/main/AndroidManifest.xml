@@ -165,5 +165,11 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Runs in its own process named like BT Phone's own apps, so BT Phone's permission check lets it through -->
+        <service
+            android:name=".BtClient"
+            android:exported="false"
+            android:process="com.suding.carbox" />
     </application>
 </manifest>
