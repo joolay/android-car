@@ -11,10 +11,15 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.android.gms.location.FusedLocationProviderClient;
+import com.google.android.gms.location.LocationCallback;
+import com.google.android.gms.location.LocationRequest;
+import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.Priority;
 import com.google.android.gms.maps.CameraUpdateFactory;
 import com.google.android.gms.maps.GoogleMap;
 import com.google.android.gms.maps.StreetViewPanoramaView;
+import com.google.android.gms.maps.model.CameraPosition;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.libraries.navigation.NavigationApi;
 import com.google.android.libraries.navigation.NavigationView;
@@ -48,6 +53,8 @@ final class MapTab {
     private boolean headingUp = true;
     private boolean navigating = false;
     private LatLng lastKnown;
+    private float lastBearing = 0f;
+    private LocationCallback locationCallback;
 
     private MapTab(MainActivity a) {
         this.activity = a;
@@ -104,6 +111,7 @@ final class MapTab {
     void onLocationGranted() {
         enableMyLocation();
         if (navigator == null) initNavigator();
+        startLocationUpdates();
     }
 
     @SuppressWarnings("MissingPermission") // guarded by the checkSelfPermission call above
@@ -198,10 +206,37 @@ final class MapTab {
     void toggleHeadingUp() {
         headingUp = !headingUp;
         Toast.makeText(activity, headingUp ? "Heading up" : "North up", Toast.LENGTH_SHORT).show();
-        // Full heading-follow needs a compass/location bearing feed into the camera; v0.1 just confirms the
-        // toggle and resets to north — tying it to live bearing is a follow-up once the box's GPS is tested.
-        if (map != null && !headingUp) map.animateCamera(CameraUpdateFactory.newCameraPosition(
-                new com.google.android.gms.maps.model.CameraPosition.Builder(map.getCameraPosition()).bearing(0).build()));
+        if (map == null) return;
+        float bearing = headingUp ? lastBearing : 0f;
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(
+                new CameraPosition.Builder(map.getCameraPosition()).bearing(bearing).build()));
+    }
+
+    @SuppressWarnings("MissingPermission") // guarded by the checkSelfPermission call below
+    private void startLocationUpdates() {
+        if (fused == null || activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+        if (locationCallback != null) return; // already running
+        LocationRequest req = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000).build();
+        locationCallback = new LocationCallback() {
+            @Override
+            public void onLocationResult(LocationResult result) {
+                android.location.Location loc = result.getLastLocation();
+                if (loc == null) return;
+                lastKnown = new LatLng(loc.getLatitude(), loc.getLongitude());
+                // Only trust the bearing once actually moving — a parked car's GPS bearing jitters pointlessly.
+                if (loc.hasBearing() && loc.getSpeed() > 1.0f) lastBearing = loc.getBearing();
+                if (headingUp && map != null && !navigating) {
+                    map.animateCamera(CameraUpdateFactory.newCameraPosition(
+                            new CameraPosition.Builder(map.getCameraPosition()).target(lastKnown).bearing(lastBearing).build()));
+                }
+            }
+        };
+        fused.requestLocationUpdates(req, locationCallback, activity.getMainLooper());
+    }
+
+    private void stopLocationUpdates() {
+        if (fused != null && locationCallback != null) fused.removeLocationUpdates(locationCallback);
+        locationCallback = null;
     }
 
     private boolean trafficOn = false;
@@ -228,13 +263,106 @@ final class MapTab {
         navigateTo(new LatLng(Double.parseDouble(lat), Double.parseDouble(lng)), label);
     }
 
-    void saveSpot() {
+    // ---- saved spots: save (named) and browse/recall ----
+
+    /** Entry point for the 📍 button: save the current view, or open the saved list. */
+    void spotsMenu() {
+        Panels.show(() -> {
+            Activity a = activity;
+            LinearLayout b = Ui.col(a);
+            b.addView(Ui.button(a, "Save this spot", true, this::promptSaveSpot));
+            b.addView(Ui.button(a, "Saved spots", false, this::browseSpots), Ui.top(a, 8));
+            return Panels.panel("Spots", b, 300, 0);
+        });
+    }
+
+    private void promptSaveSpot() {
         if (map == null) return;
         LatLng p = map.getCameraPosition().target;
+        Panels.show(() -> {
+            Activity a = activity;
+            LinearLayout b = Ui.col(a);
+            EditText name = new EditText(a);
+            name.setHint("Name this spot");
+            name.setTextColor(Ui.text(a));
+            name.setHintTextColor(Ui.sub(a));
+            b.addView(name);
+            b.addView(Ui.button(a, "Save", true, () -> {
+                String label = name.getText().toString().trim();
+                if (label.isEmpty()) label = "Spot";
+                addSavedSpot(label, p);
+                Panels.close();
+                Toast.makeText(activity, "Saved", Toast.LENGTH_SHORT).show();
+            }), Ui.top(a, 10));
+            return Panels.panel("Save spot", b, 320, 0);
+        });
+    }
+
+    private void addSavedSpot(String label, LatLng p) {
+        String safe = label.replace("|", "").replace(";", "");
         String list = Prefs.str("saved_spots", "");
-        String entry = System.currentTimeMillis() + "," + p.latitude + "," + p.longitude;
+        String entry = safe + "|" + p.latitude + "," + p.longitude;
         Prefs.put("saved_spots", list.isEmpty() ? entry : list + ";" + entry);
-        Toast.makeText(activity, "Spot saved", Toast.LENGTH_SHORT).show();
+    }
+
+    private List<String[]> savedSpotEntries() {
+        List<String[]> out = new java.util.ArrayList<>();
+        String list = Prefs.str("saved_spots", "");
+        if (list.isEmpty()) return out;
+        for (String entry : list.split(";")) {
+            int bar = entry.indexOf('|');
+            if (bar < 0) continue;
+            String label = entry.substring(0, bar);
+            String[] latLng = entry.substring(bar + 1).split(",");
+            if (latLng.length != 2) continue;
+            out.add(new String[]{label, latLng[0], latLng[1]});
+        }
+        return out;
+    }
+
+    private void removeSavedSpot(int index) {
+        List<String[]> spots = savedSpotEntries();
+        if (index < 0 || index >= spots.size()) return;
+        spots.remove(index);
+        StringBuilder sb = new StringBuilder();
+        for (String[] s : spots) {
+            if (sb.length() > 0) sb.append(';');
+            sb.append(s[0]).append('|').append(s[1]).append(',').append(s[2]);
+        }
+        Prefs.put("saved_spots", sb.toString());
+        browseSpots();
+    }
+
+    private void browseSpots() {
+        Panels.show(() -> {
+            Activity a = activity;
+            LinearLayout b = Ui.col(a);
+            List<String[]> spots = savedSpotEntries();
+            if (spots.isEmpty()) {
+                b.addView(Ui.text(a, "No saved spots yet", 14, Ui.sub(a), false));
+            }
+            for (int i = 0; i < spots.size(); i++) {
+                String[] s = spots.get(i);
+                int idx = i;
+                LinearLayout row = Ui.row(a);
+                TextView label = Ui.text(a, s[0], 14, Ui.text(a), false);
+                label.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+                label.setOnClickListener(v -> {
+                    Panels.close();
+                    navigateTo(new LatLng(Double.parseDouble(s[1]), Double.parseDouble(s[2])), s[0]);
+                });
+                row.addView(label, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+                TextView del = Ui.text(a, "✕", 14, Ui.sub(a), false);
+                del.setPadding(Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+                del.setOnClickListener(v -> removeSavedSpot(idx));
+                row.addView(del);
+                b.addView(row);
+                View div = new View(a);
+                div.setBackgroundColor(Ui.border(a));
+                b.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
+            }
+            return Panels.panel("Saved spots", b, 320, 0);
+        });
     }
 
     // ---- search ("Where to?" and Nearby share the same Places Autocomplete lookup) ----
@@ -243,8 +371,51 @@ final class MapTab {
         search(null);
     }
 
-    void nearby(String query) {
-        search(query);
+    /** Nearby categories from the design notes — no EV charging, by the owner's earlier call. */
+    private static final String[][] NEARBY_CATEGORIES = {
+            {"Petrol", "petrol station"},
+            {"Masjid", "masjid"},
+            {"Halal food", "halal restaurant"},
+            {"Parking", "parking"},
+            {"Pharmacy", "pharmacy"},
+            {"Hospital", "hospital"},
+            {"ATM", "atm"},
+            {"Car wash", "car wash"},
+            {"Tyres", "tyre shop"},
+    };
+
+    /** Entry point for the ⛽ button: pick a category, then auto-navigate to the single closest match. */
+    void nearbyPicker() {
+        Panels.show(() -> {
+            Activity a = activity;
+            LinearLayout b = Ui.col(a);
+            for (String[] cat : NEARBY_CATEGORIES) {
+                String query = cat[1];
+                b.addView(Ui.button(a, cat[0], false, () -> {
+                    Panels.close();
+                    nearbyClosest(query);
+                }), Ui.top(a, 6));
+            }
+            return Panels.panel("Nearby", b, 300, 0);
+        });
+    }
+
+    /** One tap shows the closest: takes the top Places result for the category and navigates straight to it. */
+    private void nearbyClosest(String query) {
+        if (places == null) return;
+        FindAutocompletePredictionsRequest.Builder req = FindAutocompletePredictionsRequest.builder().setQuery(query);
+        if (lastKnown != null) req.setOrigin(lastKnown);
+        places.findAutocompletePredictions(req.build())
+                .addOnSuccessListener(resp -> {
+                    List<AutocompletePrediction> preds = resp.getAutocompletePredictions();
+                    if (preds.isEmpty()) {
+                        Toast.makeText(activity, "Nothing nearby found", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    AutocompletePrediction top = preds.get(0);
+                    fetchAndGo(top.getPlaceId(), top.getPrimaryText(null).toString());
+                })
+                .addOnFailureListener(e -> Trace.event("Nearby search failed: " + e.getMessage()));
     }
 
     private android.os.Handler debounce = Ui.ui;
@@ -344,9 +515,11 @@ final class MapTab {
 
     void onResume() {
         navView.onResume();
+        startLocationUpdates();
     }
 
     void onPause() {
+        stopLocationUpdates();
         navView.onPause();
     }
 

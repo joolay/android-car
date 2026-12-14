@@ -130,8 +130,8 @@ public final class MainActivity extends Activity {
         leftTools.addView(toolButton("H", map::goHome), Ui.top(this, 0));
         leftTools.addView(toolButton("W", map::goWork), Ui.top(this, 8));
         leftTools.addView(toolButton("?", map::whereTo), Ui.top(this, 8));
-        leftTools.addView(toolButton("⛽", () -> map.nearby("petrol station")), Ui.top(this, 8)); // fuel pump glyph
-        leftTools.addView(toolButton("📍", map::saveSpot), Ui.top(this, 8)); // pin glyph
+        leftTools.addView(toolButton("⛽", map::nearbyPicker), Ui.top(this, 8)); // fuel pump glyph — opens the category picker
+        leftTools.addView(toolButton("📍", map::spotsMenu), Ui.top(this, 8)); // pin glyph — save or browse saved spots
     }
 
     private void buildRightTools() {

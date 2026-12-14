@@ -1,2 +1,2 @@
-0.2: Real map with turn-by-turn navigation, Where to? search, Home/Work, Nearby fuel, recentre/zoom/traffic, Street View on long-press
+0.2: Real map with turn-by-turn navigation, Where to? search, Home/Work, Nearby picker (9 categories, auto-navigates to closest), named saved spots with a browse/recall list, live heading-up, recentre/zoom/traffic, Street View on long-press
 0.1: First build: home screen, bottom tabs, Settings with a working Diagnostics (BT Phone test) and automatic updates
