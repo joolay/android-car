@@ -1,3 +1,4 @@
+0.57: Settings has a Launcher section to change the home screen app
 0.56: BT Phone app is sent in small parts and carries on where it stopped
 0.55: A progress card shows while the BT Phone app is sent and updates download
 0.54: Fixes updates not installing

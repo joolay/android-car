@@ -143,6 +143,19 @@ final class SettingsPanels {
         return r;
     }
 
+    /** The home screen app Android uses now. */
+    private static String homeApp(Context c) {
+        try {
+            android.content.pm.ResolveInfo r = c.getPackageManager().resolveActivity(new android.content.Intent(
+                    android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME),
+                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if (r == null || "android".equals(r.activityInfo.packageName)) return "Not chosen";
+            return "Now: " + r.loadLabel(c.getPackageManager());
+        } catch (Exception e) {
+            return "Choose the home screen app";
+        }
+    }
+
     private static View mainPage() {
         Context c = c();
         LinearLayout card = Ui.col(c);
@@ -201,6 +214,8 @@ final class SettingsPanels {
                         Faith.islam() ? new Object[]{R.drawable.ic_kaaba, TEAL, "Prayer times", Prayer.METHODS[Prefs.num(Prefs.PRAY_METHOD, 0)], (Runnable) SettingsPanels::prayerTimes} : null,
                         Faith.islam() ? new Object[]{R.drawable.ic_kaaba, TEAL, "Qibla on the map", "Kaaba marker round the big map's edge", (Runnable) null, "map_qibla", true} : null,
                         {R.drawable.ic_sun, TEAL, "Splash screen", "Travel prayer or your own words", (Runnable) SettingsPanels::splash, Prefs.SPLASH_ON, false}},
+                {{"Launcher"},
+                        {R.drawable.ic_home, BLUE, "Change launcher", homeApp(c), (Runnable) () -> Status.open(c, Settings.ACTION_HOME_SETTINGS)}},
                 {{"System"},
                         {R.drawable.ic_check, GREY, "Set-up checklist", null, (Runnable) SettingsPanels::setupChecklist},
                         {R.drawable.ic_bolt, GREY, "Startup optimiser", null, (Runnable) Optimiser::show},
