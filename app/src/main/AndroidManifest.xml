@@ -31,6 +31,8 @@
     <!-- Android 11+ package visibility: lets the launcher see every app with a launcher icon -->
     <queries>
         <package android:name="com.carsyso.bluetooth" />
+        <intent><action android:name="com.nforetek.bt.START_UI_SERVICE" /></intent>
+        <intent><action android:name="com.carsyso.bluetooth.TechBTService" /></intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

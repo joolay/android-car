@@ -57,6 +57,10 @@ final class SettingsPanels {
         });
     }
 
+    static void openPage(Panels.Page p) {
+        open(p);
+    }
+
     static void open(Panels.Page p) {
         if (Panels.open()) Panels.push(p);
         else Panels.show(p);
@@ -218,6 +222,7 @@ final class SettingsPanels {
                         {R.drawable.ic_home, BLUE, "Change launcher", homeApp(c), (Runnable) () -> Status.open(c, Settings.ACTION_HOME_SETTINGS)}},
                 {{"System"},
                         {R.drawable.ic_check, GREY, "Set-up checklist", null, (Runnable) SettingsPanels::setupChecklist},
+                        {R.drawable.ic_call, GREY, "BT Phone test", "Try answer, hang up and dial", (Runnable) BtTest::show},
                         {R.drawable.ic_bolt, GREY, "Startup optimiser", null, (Runnable) Optimiser::show},
                         {R.drawable.ic_call, GREY, "Call helper", BackButtonService.enabled(c) ? "On" : "Off", (Runnable) SettingsPanels::floatingBack},
                         {R.drawable.ic_gear, GREY, "Android settings", null, (Runnable) SettingsPanels::androidSettings},
