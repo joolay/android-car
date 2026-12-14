@@ -407,9 +407,10 @@ final class MapTab {
 
     private View whereToOverlay;
     private LinearLayout leftList, rightCard;
-    private boolean keyboardMode = false, numericMode = false;
+    private boolean keyboardMode = false, numericMode = false, voiceResultsMode = false;
     private final StringBuilder typedQuery = new StringBuilder();
     private BiConsumer<LatLng, String> whereToOnPicked;
+    private List<AutocompletePrediction> voiceResults;
 
     /** onPicked runs once a result is chosen — navigateTo for "Where to?", a Prefs save for Set Home/Work. */
     private void openWhereTo(String title, BiConsumer<LatLng, String> onPicked) {
@@ -417,6 +418,8 @@ final class MapTab {
         whereToOnPicked = onPicked;
         keyboardMode = false;
         numericMode = false;
+        voiceResultsMode = false;
+        voiceResults = null;
         typedQuery.setLength(0);
         Activity a = activity;
 
@@ -468,6 +471,45 @@ final class MapTab {
         rightCard.setBackground(Ui.card(a, Ui.panel(a), 14, true));
         rightCard.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 14));
 
+        if (voiceResultsMode) {
+            LinearLayout head = Ui.row(a);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(Ui.text(a, "Results", 15, Ui.text(a), true), new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+            TextView back = Ui.text(a, "✕", 15, Ui.sub(a), false);
+            back.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 4));
+            back.setOnClickListener(v -> {
+                voiceResultsMode = false;
+                voiceResults = null;
+                renderRightCard();
+            });
+            head.addView(back);
+            rightCard.addView(head);
+
+            android.widget.ScrollView scroll = new android.widget.ScrollView(a);
+            LinearLayout list = Ui.col(a);
+            scroll.addView(list, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+            rightCard.addView(scroll, Ui.top(a, 10));
+
+            if (voiceResults == null || voiceResults.isEmpty()) {
+                list.addView(Ui.text(a, "No matches found", 13, Ui.sub(a), false));
+            } else {
+                int shown = 0;
+                for (AutocompletePrediction p : voiceResults) {
+                    if (shown++ >= 6) break;
+                    TextView row = Ui.text(a, p.getFullText(null).toString(), 14, Ui.text(a), false);
+                    row.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), Ui.dp(a, 4), Ui.dp(a, 10));
+                    String placeId = p.getPlaceId();
+                    String label = p.getPrimaryText(null).toString();
+                    row.setOnClickListener(v -> fetchAndGo(placeId, label, this::pick));
+                    list.addView(row);
+                    View div = new View(a);
+                    div.setBackgroundColor(Ui.border(a));
+                    list.addView(div, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(a, 1)));
+                }
+            }
+            return;
+        }
+
         if (!keyboardMode) {
             LinearLayout head = Ui.row(a);
             head.setGravity(Gravity.CENTER_VERTICAL);
@@ -476,7 +518,9 @@ final class MapTab {
             type.setPadding(Ui.dp(a, 8), Ui.dp(a, 4), Ui.dp(a, 4), Ui.dp(a, 4));
             type.setOnClickListener(v -> {
                 keyboardMode = true;
+                voiceResultsMode = false;
                 renderRightCard();
+                renderLeftResults(typedQuery.toString());
             });
             head.addView(type);
             rightCard.addView(head);
@@ -670,16 +714,22 @@ final class MapTab {
         }
     }
 
-    /** MainActivity forwards its onActivityResult here for REQ_VOICE. */
+    /** MainActivity forwards its onActivityResult here for REQ_VOICE. Results land in the right card; the left card stays on Recent. */
     void onVoiceResult(android.content.Intent data) {
-        if (whereToOverlay == null || data == null) return;
+        if (whereToOverlay == null || data == null || places == null) return;
         java.util.ArrayList<String> r = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
         if (r == null || r.isEmpty()) return;
-        typedQuery.setLength(0);
-        typedQuery.append(r.get(0));
-        keyboardMode = true;
-        renderRightCard();
-        renderLeftResults(typedQuery.toString());
+        String query = r.get(0);
+        FindAutocompletePredictionsRequest.Builder req = FindAutocompletePredictionsRequest.builder().setQuery(query);
+        if (lastKnown != null) req.setOrigin(lastKnown);
+        places.findAutocompletePredictions(req.build())
+                .addOnSuccessListener(resp -> {
+                    voiceResults = resp.getAutocompletePredictions();
+                    voiceResultsMode = true;
+                    keyboardMode = false;
+                    renderRightCard();
+                })
+                .addOnFailureListener(e -> Trace.event("Voice search failed: " + e.getMessage()));
     }
 
     // ---- recent destinations (left card) ----
