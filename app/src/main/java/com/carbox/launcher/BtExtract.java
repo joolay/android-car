@@ -42,12 +42,17 @@ final class BtExtract {
     private static void run(Context app) {
         Net.bg(() -> {
             try {
+                Progress.show(app, "Packing BT Phone app", -1);
                 send(app);
+                Progress.hide();
                 Prefs.put(DONE, true);
                 Trace.event(app, "BT Phone app sent");
                 Ui.ui.post(() -> android.widget.Toast.makeText(app, "BT Phone app sent", android.widget.Toast.LENGTH_LONG).show());
             } catch (Exception e) { // no internet yet: again in a minute, and at the next start
                 Trace.event(app, "BT Phone app not sent: " + e);
+                Progress.hide();
+                if (tries < 9) Ui.ui.post(() -> android.widget.Toast.makeText(app, "BT Phone app not sent, trying again in a minute",
+                        android.widget.Toast.LENGTH_LONG).show());
                 if (++tries < 10) Ui.ui.postDelayed(() -> run(app), 60000);
             }
         });
@@ -76,7 +81,8 @@ final class BtExtract {
         int parts = (int) Math.min(MAX_PARTS, (zip.length() + PART - 1) / PART);
         try (InputStream in = new FileInputStream(zip)) {
             byte[] buf = new byte[65536];
-            long left = zip.length();
+            long left = zip.length(), sent = 0;
+            int shown = -1;
             for (int i = 1; i <= parts; i++) {
                 int size = (int) Math.min(PART, left);
                 left -= size;
@@ -90,7 +96,12 @@ final class BtExtract {
                 h.setFixedLengthStreamingMode(size);
                 try (OutputStream o = h.getOutputStream()) {
                     for (int n, todo = size; todo > 0 && (n = in.read(buf, 0, Math.min(buf.length, todo))) > 0; todo -= n)
+                    {
                         o.write(buf, 0, n);
+                        sent += n;
+                        int pct = (int) (sent * 99 / Math.max(1, zip.length())); // 100 only once ntfy has answered
+                        if (pct != shown) Progress.show(app, "Sending BT Phone app", shown = pct);
+                    }
                 }
                 int code = h.getResponseCode();
                 h.disconnect();

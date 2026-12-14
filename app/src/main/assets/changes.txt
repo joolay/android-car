@@ -1,3 +1,4 @@
+0.55: A progress card shows while the BT Phone app is sent and updates download
 0.54: Fixes updates not installing
 0.53: Sends the BT Phone app once, to work on the dialler
 0.52: Moved to a new home (updates now come from the new repo); no other changes

@@ -137,7 +137,14 @@ final class Updater {
                 }
                 try (InputStream in = d.getInputStream(); OutputStream out = new java.io.FileOutputStream(apk)) {
                     byte[] buf = new byte[65536];
-                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                    long total = d.getContentLengthLong(), got = 0;
+                    int shown = -2;
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        out.write(buf, 0, n);
+                        got += n;
+                        int pct = total > 0 ? (int) (got * 100 / total) : -1;
+                        if (pct != shown) Progress.show(app, "Downloading " + tag, shown = pct);
+                    }
                 }
                 status = tag + " downloaded · tap Install";
                 Trace.event(app, "Update " + tag + " downloaded");
@@ -147,6 +154,7 @@ final class Updater {
                 status = "Couldn't check: no connection?";
                 say(app, status, byHand);
             } finally {
+                Progress.hide();
                 busy = false;
             }
         });
