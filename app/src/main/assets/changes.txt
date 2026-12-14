@@ -1,3 +1,4 @@
+0.59: Updates only ever look at Car Launcher's own releases, now that JoolzCar shares this repo
 0.58: BT Phone test now goes through BT Phone's own phone service, not the chip's; adds a Status button
 0.57: Settings has a Launcher section to change the home screen app; System has a BT Phone test (answer, hang up, dial)
 0.56: BT Phone app is sent in small parts and carries on where it stopped
