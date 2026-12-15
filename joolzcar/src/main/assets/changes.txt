@@ -1,3 +1,4 @@
+0.7: Added the home-screen compass border from the design boards — N E S W and clock-face ticks around the screen edge, turning with the car’s heading, the marks lighting amber every 5 seconds as a quiet seconds indicator, and a small Qibla marker
 0.6: Fixed the open-on-launch crash (missing Jetifier setting meant the Navigation SDK could not find a class it needs); removed the temporary crash-logging from 0.3-0.5
 0.5: Temporary: 0.4's log never showed after several opens, so this adds an even-earlier checkpoint (app startup, before any screen) to see if the crash happens before that
 0.4: Temporary: the 0.3 crash reporter never made it online (no network, or the crash is lower-level than a Java exception) — this build instead writes a step-by-step startup log to the box as each stage finishes, and shows it on screen next time it's opened if the run before didn't reach a safe point

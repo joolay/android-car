@@ -198,6 +198,16 @@ final class MapTab {
         if (map != null) map.animateCamera(CameraUpdateFactory.zoomOut());
     }
 
+    /** Current heading for the compass border — 0 (north up) whenever heading-up is off. */
+    float bearing() {
+        return headingUp ? lastBearing : 0f;
+    }
+
+    /** Last known fix, for the compass border's Qibla marker — null before the first GPS fix. */
+    LatLng currentLocation() {
+        return lastKnown;
+    }
+
     void toggleHeadingUp() {
         headingUp = !headingUp;
         Toast.makeText(activity, headingUp ? "Heading up" : "North up", Toast.LENGTH_SHORT).show();

@@ -48,6 +48,10 @@ public final class MainActivity extends Activity {
 
         map = MapTab.create(this, root);
 
+        CompassBorder compassBorder = new CompassBorder(this);
+        compassBorder.attach(map);
+        root.addView(compassBorder, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         leftTools = toolColumn(Gravity.START);
         rightTools = toolColumn(Gravity.END);
         buildLeftTools();
