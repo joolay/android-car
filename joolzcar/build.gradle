@@ -57,5 +57,9 @@ dependencies {
     // here (doing so duplicates GoogleMap and friends and fails the build).
     implementation 'com.google.android.gms:play-services-location:21.3.0'
     implementation 'com.google.android.libraries.navigation:navigation:6.0.0'
-    implementation 'com.google.android.libraries.places:places:3.5.0'
+    // Places also pulls in its own play-services-maps (17.0.0, older than the one Navigation bundles) —
+    // same duplicate-class problem, so it's excluded here too; Places doesn't need it to search or show results.
+    implementation('com.google.android.libraries.places:places:3.5.0') {
+        exclude group: 'com.google.android.gms', module: 'play-services-maps'
+    }
 }
