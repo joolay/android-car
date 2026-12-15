@@ -37,4 +37,9 @@ final class Prefs {
     static void put(String k, long v) {
         p.edit().putLong(k, v).apply();
     }
+
+    /** Blocks until written to disk — only worth it right before the process might die (e.g. a crash handler). */
+    static void putSync(String k, String v) {
+        p.edit().putString(k, v).commit();
+    }
 }

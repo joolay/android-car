@@ -39,16 +39,23 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        installCrashReporter(); // temporary: find the open-on-launch crash (12/2026), no ADB available
         I = this;
-        Prefs.init(this);
-        Trace.event("JoolzCar " + About.version(this) + " started");
+        Prefs.init(this); // first: installCrashReporter()/showLastCrash() both need it, however early a crash hits
+        // temporary (12/2026): find the open-on-launch crash with no ADB/network on the box to rely on. If the
+        // last run never reached a safe checkpoint (see Trace.checkpoint calls below), show its log on screen.
+        String lastBootLog = Prefs.str("jc_boot_log", null);
+        boolean lastBootSafe = Prefs.flag("jc_boot_complete", true);
+        Prefs.put("jc_boot_complete", false);
+        installCrashReporter();
+        Trace.checkpoint("onCreate start, " + About.version(this));
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.bg(this));
         Panels.attach(root);
+        Trace.checkpoint("root view ready");
 
         map = MapTab.create(this, root);
+        Trace.checkpoint("MapTab.create() returned");
 
         leftTools = toolColumn(Gravity.START);
         rightTools = toolColumn(Gravity.END);
@@ -78,8 +85,32 @@ public final class MainActivity extends Activity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) {{ bottomMargin = Ui.dp(MainActivity.this, 14); }});
 
         setContentView(root);
+        Trace.checkpoint("setContentView done");
         Updater.start(this);
         requestLocation();
+
+        if (lastBootLog != null && !lastBootSafe) showLastBootLog(lastBootLog);
+    }
+
+    // Temporary (12/2026): shows the previous run's checkpoint log if it never reached a safe point —
+    // so the crash can be read straight off the box's screen with no ADB. Remove once the crash is found.
+    private void showLastBootLog(String log) {
+        root.post(() -> {
+            TextView tv = new TextView(this);
+            tv.setText(log);
+            tv.setTextIsSelectable(true);
+            tv.setTextColor(0xFF000000);
+            tv.setTextSize(12);
+            int pad = Ui.dp(this, 16);
+            tv.setPadding(pad, pad, pad, pad);
+            android.widget.ScrollView sv = new android.widget.ScrollView(this);
+            sv.addView(tv);
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("JoolzCar didn't finish starting last time")
+                    .setView(sv)
+                    .setPositiveButton("OK", null)
+                    .show();
+        });
     }
 
     private void requestLocation() {
