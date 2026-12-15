@@ -53,7 +53,8 @@ android {
 dependencies {
     // Map, turn-by-turn navigation (free up to 1,000 destinations/month), place search and Street View —
     // all free at this app's volume (see the project notes, 14/12/2026). One key, widened to cover all four.
-    implementation 'com.google.android.gms:play-services-maps:19.1.0'
+    // Navigation SDK already bundles its own matching play-services-maps, so it isn't declared separately
+    // here (doing so duplicates GoogleMap and friends and fails the build).
     implementation 'com.google.android.gms:play-services-location:21.3.0'
     implementation 'com.google.android.libraries.navigation:navigation:6.0.0'
     implementation 'com.google.android.libraries.places:places:3.5.0'
