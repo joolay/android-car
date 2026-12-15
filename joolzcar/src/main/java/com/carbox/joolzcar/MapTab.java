@@ -69,11 +69,8 @@ final class MapTab {
         MapTab t = new MapTab(a);
         t.root = root;
         root.addView(t.navView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        Trace.checkpoint("MapTab: NavigationView added to root");
         t.navView.onCreate(null);
-        Trace.checkpoint("MapTab: navView.onCreate done");
         t.navView.getMapAsync(map -> {
-            Trace.checkpoint("MapTab: getMapAsync callback fired");
             t.map = map;
             map.getUiSettings().setZoomControlsEnabled(false);
             map.getUiSettings().setCompassEnabled(false);
@@ -81,49 +78,35 @@ final class MapTab {
             map.moveCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(-26.2041, 28.0473), 14)); // Johannesburg, until GPS reports in
             map.setOnMapLongClickListener(t::onLongPress);
             t.enableMyLocation();
-            Trace.checkpoint("MapTab: getMapAsync callback done");
         });
-        Trace.checkpoint("MapTab: getMapAsync called (async)");
         t.navView.setNavigationUiEnabled(false); // plain map until guidance actually starts
-        Trace.checkpoint("MapTab: before Places.initialize");
         if (!Places.isInitialized()) Places.initialize(a.getApplicationContext(), BuildConfig.MAPS_API_KEY);
-        Trace.checkpoint("MapTab: after Places.initialize");
         t.places = Places.createClient(a);
-        Trace.checkpoint("MapTab: Places client created");
         t.fused = LocationServices.getFusedLocationProviderClient(a);
         t.fused.getLastLocation().addOnSuccessListener(loc -> {
             if (loc != null) t.lastKnown = new LatLng(loc.getLatitude(), loc.getLongitude());
         });
-        Trace.checkpoint("MapTab: fused location requested");
         t.initNavigator();
-        Trace.checkpoint("MapTab: initNavigator() returned");
         return t;
     }
 
     private void initNavigator() {
         if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            Trace.checkpoint("MapTab: initNavigator skipped, no location permission yet");
             return; // retried once permission is granted, see onPermissionResult()
         }
-        Trace.checkpoint("MapTab: calling NavigationApi.getNavigator");
         NavigationApi.getNavigator(activity, new NavigationApi.NavigatorListener() {
             @Override
             public void onNavigatorReady(Navigator navigator) {
                 MapTab.this.navigator = navigator;
                 navigator.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE);
-                Trace.checkpoint("Navigator ready");
-                Prefs.put("jc_boot_complete", true); // reached a stable point - last run's log won't show next time
             }
 
             @Override
             public void onError(int errorCode) {
-                Trace.checkpoint("Navigator not ready, code " + errorCode);
-                Prefs.put("jc_boot_complete", true); // a clean error callback, not a crash - also stable
                 // NOT_AUTHORIZED / NETWORK_ERROR / LOCATION_PERMISSION_MISSING / TERMS_NOT_ACCEPTED: the owner
                 // can retry from Diagnostics once online, signed in and with location on.
             }
         });
-        Trace.checkpoint("MapTab: NavigationApi.getNavigator call returned (async)");
     }
 
     /** Call from MainActivity.onRequestPermissionsResult once location is granted, to (re)start everything that needed it. */

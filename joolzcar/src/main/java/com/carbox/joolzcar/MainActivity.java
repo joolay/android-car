@@ -40,22 +40,13 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         I = this;
-        Prefs.init(this); // first: installCrashReporter()/showLastCrash() both need it, however early a crash hits
-        // temporary (12/2026): find the open-on-launch crash with no ADB/network on the box to rely on. If the
-        // last run never reached a safe checkpoint (see Trace.checkpoint calls below), show its log on screen.
-        String lastBootLog = Prefs.str("jc_boot_log", null);
-        boolean lastBootSafe = Prefs.flag("jc_boot_complete", true);
-        Prefs.put("jc_boot_complete", false);
-        installCrashReporter();
-        Trace.checkpoint("onCreate start, " + About.version(this));
+        Prefs.init(this);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.bg(this));
         Panels.attach(root);
-        Trace.checkpoint("root view ready");
 
         map = MapTab.create(this, root);
-        Trace.checkpoint("MapTab.create() returned");
 
         leftTools = toolColumn(Gravity.START);
         rightTools = toolColumn(Gravity.END);
@@ -85,32 +76,8 @@ public final class MainActivity extends Activity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) {{ bottomMargin = Ui.dp(MainActivity.this, 14); }});
 
         setContentView(root);
-        Trace.checkpoint("setContentView done");
         Updater.start(this);
         requestLocation();
-
-        if (lastBootLog != null && !lastBootSafe) showLastBootLog(lastBootLog);
-    }
-
-    // Temporary (12/2026): shows the previous run's checkpoint log if it never reached a safe point —
-    // so the crash can be read straight off the box's screen with no ADB. Remove once the crash is found.
-    private void showLastBootLog(String log) {
-        root.post(() -> {
-            TextView tv = new TextView(this);
-            tv.setText(log);
-            tv.setTextIsSelectable(true);
-            tv.setTextColor(0xFF000000);
-            tv.setTextSize(12);
-            int pad = Ui.dp(this, 16);
-            tv.setPadding(pad, pad, pad, pad);
-            android.widget.ScrollView sv = new android.widget.ScrollView(this);
-            sv.addView(tv);
-            new android.app.AlertDialog.Builder(this)
-                    .setTitle("JoolzCar didn't finish starting last time")
-                    .setView(sv)
-                    .setPositiveButton("OK", null)
-                    .show();
-        });
     }
 
     private void requestLocation() {
@@ -368,34 +335,4 @@ public final class MainActivity extends Activity {
         return Panels.panel(name, b, 420, 0, this::closeCurrentTab);
     }
 
-    // Temporary: JoolzCar has no crash-report storage yet, and the box's ADB is unavailable. Sends straight
-    // to the ntfy topic Car Launcher's crash reports already use, so crashes.yml picks it up with no changes.
-    // Runs the POST synchronously on the crashing thread (best effort, 4s timeout) since the process is
-    // about to die and a background thread may never get to run. Remove once the open-crash is found.
-    private void installCrashReporter() {
-        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-            try {
-                java.io.StringWriter sw = new java.io.StringWriter();
-                e.printStackTrace(new java.io.PrintWriter(sw));
-                String trace = sw.toString();
-                if (trace.length() > 3500) trace = trace.substring(0, 3500) + "\n…";
-                String body = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
-                        + "\n" + trace;
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                        new java.net.URL("https://ntfy.sh/carlauncher-crash-4d6dd33614e4914e").openConnection();
-                c.setRequestMethod("POST");
-                c.setDoOutput(true);
-                c.setConnectTimeout(4000);
-                c.setReadTimeout(4000);
-                c.setRequestProperty("Title", "JoolzCar crash " + About.version(this));
-                c.setRequestProperty("Tags", "warning");
-                c.getOutputStream().write(body.getBytes("UTF-8"));
-                c.getResponseCode();
-                c.disconnect();
-            } catch (Throwable ignored) {
-            }
-            if (prev != null) prev.uncaughtException(t, e);
-        });
-    }
 }

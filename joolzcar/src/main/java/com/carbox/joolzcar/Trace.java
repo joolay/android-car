@@ -23,14 +23,4 @@ final class Trace {
     static synchronized String recent() {
         return String.join("\n", log);
     }
-
-    /** Like event(), but also commits the log to disk synchronously so it survives a crash that never reaches
-     * a Java exception handler (ANR, native crash). Temporary, for the open-on-launch crash (12/2026). */
-    static synchronized void checkpoint(String s) {
-        event(s);
-        try {
-            Prefs.putSync("jc_boot_log", recent());
-        } catch (Throwable ignored) {
-        }
-    }
 }
