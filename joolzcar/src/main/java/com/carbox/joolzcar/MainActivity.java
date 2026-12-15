@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashReporter(); // temporary: find the open-on-launch crash (12/2026), no ADB available
         I = this;
         Prefs.init(this);
         Trace.event("JoolzCar " + About.version(this) + " started");
@@ -334,5 +335,36 @@ public final class MainActivity extends Activity {
         LinearLayout b = Ui.col(this);
         b.addView(Ui.text(this, "Not built yet.", 13, Ui.sub(this), false));
         return Panels.panel(name, b, 420, 0, this::closeCurrentTab);
+    }
+
+    // Temporary: JoolzCar has no crash-report storage yet, and the box's ADB is unavailable. Sends straight
+    // to the ntfy topic Car Launcher's crash reports already use, so crashes.yml picks it up with no changes.
+    // Runs the POST synchronously on the crashing thread (best effort, 4s timeout) since the process is
+    // about to die and a background thread may never get to run. Remove once the open-crash is found.
+    private void installCrashReporter() {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                String trace = sw.toString();
+                if (trace.length() > 3500) trace = trace.substring(0, 3500) + "\n…";
+                String body = "Device: " + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
+                        + "\n" + trace;
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                        new java.net.URL("https://ntfy.sh/carlauncher-crash-4d6dd33614e4914e").openConnection();
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(4000);
+                c.setRequestProperty("Title", "JoolzCar crash " + About.version(this));
+                c.setRequestProperty("Tags", "warning");
+                c.getOutputStream().write(body.getBytes("UTF-8"));
+                c.getResponseCode();
+                c.disconnect();
+            } catch (Throwable ignored) {
+            }
+            if (prev != null) prev.uncaughtException(t, e);
+        });
     }
 }

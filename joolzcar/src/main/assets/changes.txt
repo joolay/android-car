@@ -1,2 +1,3 @@
+0.3: Temporary: sends a crash report straight online if JoolzCar crashes, to help track down the open-on-launch crash
 0.2: Real map with turn-by-turn navigation, live heading-up, recentre/zoom/traffic, Street View on long-press; Where to? rebuilt as two cards (Recent with live distance/time + Voice/Cancel, Saved spots with a Type button for the keyboard); Nearby picker (9 categories, auto-navigates to closest); named saved spots as quick picks with an X to delete; long-press H/W to search and set Home/Work; shared tab auto-close timer with a pin icon; voice search results show in the right card instead of opening the keyboard
 0.1: First build: home screen, bottom tabs, Settings with a working Diagnostics (BT Phone test) and automatic updates
