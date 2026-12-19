@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         I = this;
         Prefs.init(this);
+        Remote.installCrashHandler(this);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.bg(this));
@@ -97,13 +98,20 @@ public final class MainActivity extends Activity {
         Updater.start(this);
         requestLocation();
         homeTicker.post(homeTickerRunnable);
+        Remote.startPeriodicCapture(this, root);
     }
 
     @Override
     protected void onDestroy() {
         homeTicker.removeCallbacks(homeTickerRunnable);
+        Remote.stopPeriodicCapture();
         map.onDestroy();
         super.onDestroy();
+    }
+
+    /** Lets this build keep being checked without needing to be on the box — see Remote's own notes. */
+    private void captureSoon(String label) {
+        root.postDelayed(() -> Remote.screenshot(root, label), 400);
     }
 
     private void requestLocation() {
@@ -354,6 +362,7 @@ public final class MainActivity extends Activity {
         currentTab = name;
         updatePinIcon();
         restartAutoClose();
+        captureSoon("tab-" + name);
     }
 
     /** Tapping the map background while another tab is open: switch to Map instead of just closing it. */
@@ -369,6 +378,7 @@ public final class MainActivity extends Activity {
         currentTab = "Map";
         updatePinIcon();
         restartAutoClose();
+        captureSoon("home");
     }
 
     /** Closes whatever tab is open — popup, full right card, or Map tools — back to no tab open. */
@@ -382,6 +392,7 @@ public final class MainActivity extends Activity {
         previousPinned = false;
         updatePinIcon();
         autoClose.removeCallbacks(autoCloseRunnable);
+        captureSoon("home");
     }
 
     private void showMapTools(boolean show) {
@@ -450,6 +461,7 @@ public final class MainActivity extends Activity {
     private void openAppsTab() {
         Panels.show(() -> Panels.panel("Apps", AppsTab.build(this, this::closeCurrentTab, this::openAppsTab), 790, 440, this::closeCurrentTab),
                 this::switchToMapFromTab);
+        captureSoon("tab-Apps");
     }
 
 }
