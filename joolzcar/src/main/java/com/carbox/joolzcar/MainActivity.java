@@ -348,7 +348,8 @@ public final class MainActivity extends Activity {
             Panels.closeRight(); // leaving Map (if we were there) — drop its right card too
             map.closeWhereTo();
             showMapTools(false);
-            Panels.show(() -> buildStub(name), this::switchToMapFromTab);
+            if ("Apps".equals(name)) openAppsTab();
+            else Panels.show(() -> buildStub(name), this::switchToMapFromTab);
         }
         currentTab = name;
         updatePinIcon();
@@ -442,6 +443,13 @@ public final class MainActivity extends Activity {
         LinearLayout b = Ui.col(this);
         b.addView(Ui.text(this, "Not built yet.", 13, Ui.sub(this), false));
         return Panels.panel(name, b, 420, 0, this::closeCurrentTab);
+    }
+
+    /** Separate from buildStub() since its left/right card picks its own width and needs to re-show
+     * itself (same scrim-tap behaviour) whenever the selected category or Edit mode changes. */
+    private void openAppsTab() {
+        Panels.show(() -> Panels.panel("Apps", AppsTab.build(this, this::closeCurrentTab, this::openAppsTab), 790, 440, this::closeCurrentTab),
+                this::switchToMapFromTab);
     }
 
 }

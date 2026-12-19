@@ -48,6 +48,16 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                systemProperty 'screens.dir', "${rootDir}/screens-joolzcar"
+                maxHeapSize = '2g'
+            }
+        }
+    }
 }
 
 dependencies {
@@ -62,4 +72,9 @@ dependencies {
     implementation('com.google.android.libraries.places:places:3.5.0') {
         exclude group: 'com.google.android.gms', module: 'play-services-maps'
     }
+
+    // only for local/offline testing (renders the real views on the JVM with Robolectric, no device
+    // or emulator needed); not in the APK
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.13'
 }
