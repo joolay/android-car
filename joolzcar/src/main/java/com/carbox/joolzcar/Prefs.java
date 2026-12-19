@@ -26,8 +26,16 @@ final class Prefs {
         return p.getLong(k, def);
     }
 
+    static float flt(String k, float def) {
+        return p.getFloat(k, def);
+    }
+
     static void put(String k, String v) {
         p.edit().putString(k, v).apply();
+    }
+
+    static void put(String k, float v) {
+        p.edit().putFloat(k, v).apply();
     }
 
     static void put(String k, boolean v) {

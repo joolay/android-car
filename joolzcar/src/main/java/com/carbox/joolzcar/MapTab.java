@@ -57,6 +57,7 @@ final class MapTab {
     private boolean navigating = false;
     private LatLng lastKnown;
     private float lastBearing = 0f;
+    private float lastSpeedKmh = 0f;
     private LocationCallback locationCallback;
 
     private MapTab(MainActivity a) {
@@ -208,6 +209,11 @@ final class MapTab {
         return lastKnown;
     }
 
+    /** Current speed in km/h, for the home screen's speed sign / over-limit dial. */
+    float speedKmh() {
+        return lastSpeedKmh;
+    }
+
     void toggleHeadingUp() {
         headingUp = !headingUp;
         Toast.makeText(activity, headingUp ? "Heading up" : "North up", Toast.LENGTH_SHORT).show();
@@ -228,6 +234,9 @@ final class MapTab {
                 android.location.Location loc = result.getLastLocation();
                 if (loc == null) return;
                 lastKnown = new LatLng(loc.getLatitude(), loc.getLongitude());
+                lastSpeedKmh = loc.getSpeed() * 3.6f;
+                Trip.onLocation(loc);
+                SpeedLimit.check(loc, lastSpeedKmh);
                 // Only trust the bearing once actually moving — a parked car's GPS bearing jitters pointlessly.
                 if (loc.hasBearing() && loc.getSpeed() > 1.0f) lastBearing = loc.getBearing();
                 if (headingUp && map != null && !navigating) {

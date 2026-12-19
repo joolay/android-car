@@ -103,13 +103,7 @@ final class Panels {
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView t = Ui.text(c, title, 16, Ui.text(c), true);
         head.addView(t, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
-        TextView x = Ui.text(c, "✕", 16, Ui.sub(c), false);
-        x.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
-        x.setOnClickListener(v -> {
-            if (onClose != null) onClose.run();
-            else closeRight();
-        });
-        head.addView(x);
+        head.addView(closeIcon(c, onClose, PanelsClose.RIGHT));
         outer.addView(head);
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(c);
@@ -136,13 +130,7 @@ final class Panels {
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView t = Ui.text(c, title, 17, Ui.text(c), true);
         head.addView(t, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
-        TextView x = Ui.text(c, "✕", 16, Ui.sub(c), false);
-        x.setPadding(Ui.dp(c, 8), Ui.dp(c, 4), Ui.dp(c, 4), Ui.dp(c, 4));
-        x.setOnClickListener(v -> {
-            if (onClose != null) onClose.run();
-            else close();
-        });
-        head.addView(x);
+        head.addView(closeIcon(c, onClose, PanelsClose.SCRIM));
         outer.addView(head);
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(c);
@@ -150,5 +138,26 @@ final class Panels {
         outer.addView(scroll, Ui.top(c, 10));
 
         return outer;
+    }
+
+    private enum PanelsClose {SCRIM, RIGHT}
+
+    /** The × itself, with the shared 8-second countdown ring behind it (design notes, 14/12/2026). */
+    private static View closeIcon(Context c, Runnable onClose, PanelsClose which) {
+        FrameLayout wrap = new FrameLayout(c);
+        int size = Ui.dp(c, 28);
+        AutoCloseRing ring = new AutoCloseRing(c);
+        wrap.addView(ring, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        TextView x = Ui.text(c, "✕", 16, Ui.sub(c), false);
+        x.setGravity(Gravity.CENTER);
+        x.setWidth(size);
+        x.setHeight(size);
+        x.setOnClickListener(v -> {
+            if (onClose != null) onClose.run();
+            else if (which == PanelsClose.RIGHT) closeRight();
+            else close();
+        });
+        wrap.addView(x, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        return wrap;
     }
 }

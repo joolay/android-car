@@ -9,6 +9,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * Home screen: the live map (with turn-by-turn navigation) is always the background. The bottom tab bar,
@@ -27,10 +28,14 @@ public final class MainActivity extends Activity {
     private View exitNav;
     private View pinIcon;
     private View settingsGear;
+    private TextView tripText;
+    private View speedSign;
 
     private static final long AUTO_CLOSE_MS = 8000;
     private final android.os.Handler autoClose = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable autoCloseRunnable = this::onAutoCloseTimeout;
+    private final android.os.Handler homeTicker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable homeTickerRunnable = this::tickHomeChrome;
     private final java.util.Map<String, Boolean> pinned = new java.util.HashMap<>();
     private String currentTab = null; // null, "Map", "Spotify", "Phone", "Assistant", "Apps"
     private String previousTab = null; // set only by switchToMapFromTab(), for the timeout hand-back
@@ -68,13 +73,22 @@ public final class MainActivity extends Activity {
         root.addView(exitNav, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.START) {{ topMargin = Ui.dp(MainActivity.this, 10); leftMargin = Ui.dp(MainActivity.this, 10); }});
 
-        settingsGear = settingsGear();
-        pinIcon = pinIcon();
-        pinIcon.setVisibility(View.GONE);
+        settingsGear = clockDock(); // the "clock marker" top right (design notes) — tap opens Settings for now
+        View pinWrap = pinIconWithRing();
+        pinWrap.setVisibility(View.GONE);
         root.addView(settingsGear, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END) {{ topMargin = Ui.dp(MainActivity.this, 10); rightMargin = Ui.dp(MainActivity.this, 10); }});
-        root.addView(pinIcon, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+        root.addView(pinWrap, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END) {{ topMargin = Ui.dp(MainActivity.this, 10); rightMargin = Ui.dp(MainActivity.this, 10); }});
+        pinIcon = pinWrap; // field keeps the whole wrapper — show/hide together; colour updates target the icon inside
+
+        tripText = tripText();
+        root.addView(tripText, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL) {{ topMargin = Ui.dp(MainActivity.this, 12); }});
+
+        speedSign = speedSign();
+        root.addView(speedSign, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.START) {{ bottomMargin = Ui.dp(MainActivity.this, 70); leftMargin = Ui.dp(MainActivity.this, 14); }});
 
         root.addView(tabBar(), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL) {{ bottomMargin = Ui.dp(MainActivity.this, 14); }});
@@ -82,6 +96,14 @@ public final class MainActivity extends Activity {
         setContentView(root);
         Updater.start(this);
         requestLocation();
+        homeTicker.post(homeTickerRunnable);
+    }
+
+    @Override
+    protected void onDestroy() {
+        homeTicker.removeCallbacks(homeTickerRunnable);
+        map.onDestroy();
+        super.onDestroy();
     }
 
     private void requestLocation() {
@@ -139,12 +161,6 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
 
-    @Override
-    protected void onDestroy() {
-        map.onDestroy();
-        super.onDestroy();
-    }
-
     private LinearLayout toolColumn(int side) {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -197,21 +213,110 @@ public final class MainActivity extends Activity {
         return t;
     }
 
-    private View settingsGear() {
-        TextView g = Ui.text(this, "⚙", 18, Ui.sub(this), false);
-        g.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
-        g.setBackground(Ui.card(this, Ui.panel(this), 10, true));
-        g.setOnClickListener(v -> SettingsPanels.show(this));
-        return g;
+    private TextView clockReadout;
+
+    /** The "clock marker" top right (design notes) — time only for now; tap opens Settings, where the
+     * full control panel (weather, Wi-Fi, Bluetooth, Tailscale) is meant to live eventually. */
+    private View clockDock() {
+        clockReadout = Ui.text(this, "--:--", 15, Ui.text(this), true);
+        clockReadout.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        clockReadout.setBackground(Ui.card(this, Ui.panel(this), 10, true));
+        clockReadout.setOnClickListener(v -> SettingsPanels.show(this));
+        return clockReadout;
     }
 
-    /** Top-right icon shown only while a tab is open (replaces the settings gear there). Tap to pin/unpin. */
-    private View pinIcon() {
+    /** Top-right icon shown only while a tab is open (replaces the clock dock there), with the shared
+     * 8-second countdown ring behind it (design notes, 14/12/2026). Tap to pin/unpin. */
+    private View pinIconWithRing() {
+        FrameLayout wrap = new FrameLayout(this);
+        int size = Ui.dp(this, 40);
+        wrap.addView(new AutoCloseRing(this), new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
         TextView p = Ui.text(this, "📌", 16, Ui.sub(this), false);
-        p.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        p.setGravity(Gravity.CENTER);
+        p.setWidth(size);
+        p.setHeight(size);
         p.setBackground(Ui.card(this, Ui.panel(this), 10, true));
         p.setOnClickListener(v -> togglePinCurrent());
-        return p;
+        wrap.addView(p, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        pinIconText = p;
+        return wrap;
+    }
+
+    private TextView pinIconText;
+
+    /** The current-trip text (top centre, design notes) — distance and elapsed time, Personal by default.
+     * Tap opens the Personal/Business + Logbook/Reset trip popup. */
+    private TextView tripText() {
+        TextView t = Ui.text(this, "", 12, Ui.sub(this), false);
+        t.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4));
+        t.setOnClickListener(v -> showTripPopup());
+        return t;
+    }
+
+    private void showTripPopup() {
+        LinearLayout b = Ui.col(this);
+        LinearLayout modeRow = Ui.row(this);
+        View personal = Ui.button(this, "Personal", !Trip.business(), () -> {
+            Trip.setBusiness(false);
+            showTripPopup();
+        });
+        View business = Ui.button(this, "Business", Trip.business(), () -> {
+            Trip.setBusiness(true);
+            showTripPopup();
+        });
+        modeRow.addView(personal, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        modeRow.addView(Ui.gap(this, 8, 0));
+        modeRow.addView(business, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        b.addView(modeRow);
+        b.addView(Ui.text(this, Trip.km() + " · " + Trip.elapsed(), 15, Ui.text(this), true), Ui.top(this, 12));
+
+        LinearLayout actionRow = Ui.row(this);
+        actionRow.addView(Ui.button(this, "Logbook", false, () ->
+                Toast.makeText(this, "Logbook isn't built yet", Toast.LENGTH_SHORT).show()), new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        actionRow.addView(Ui.gap(this, 8, 0));
+        actionRow.addView(Ui.button(this, "Reset trip", false, () -> {
+            Trip.reset();
+            Panels.close();
+        }), new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+        b.addView(actionRow, Ui.top(this, 10));
+
+        Panels.show(() -> Panels.panel("Current trip", b, 260, 0));
+    }
+
+    /** The speed-limit sign (bottom left, above the tool column) — plain sign normally, a red over-limit
+     * dial once actually over the limit by the margin (design notes). Hidden while the limit is unknown. */
+    private View speedSign() {
+        TextView s = Ui.text(this, "", 14, Ui.text(this), true);
+        s.setGravity(Gravity.CENTER);
+        s.setWidth(Ui.dp(this, 44));
+        s.setHeight(Ui.dp(this, 44));
+        s.setVisibility(View.GONE);
+        return s;
+    }
+
+    private void tickHomeChrome() {
+        java.text.SimpleDateFormat time = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+        clockReadout.setText(time.format(new java.util.Date()));
+
+        if (currentTab == null) tripText.setText(Trip.km() + " · " + Trip.elapsed());
+
+        int limit = SpeedLimit.kmh;
+        TextView sign = (TextView) speedSign;
+        if (limit <= 0) {
+            sign.setVisibility(View.GONE);
+        } else {
+            boolean over = SpeedLimit.over(map.speedKmh());
+            sign.setVisibility(View.VISIBLE);
+            sign.setText(over ? String.valueOf(Math.round(map.speedKmh())) : String.valueOf(limit));
+            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+            d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            d.setColor(over ? 0xFFD23B3B : Ui.panel(this));
+            d.setStroke(Ui.dp(this, over ? 1 : 3), over ? 0x00000000 : 0xFFD23B3B);
+            sign.setBackground(d);
+            sign.setTextColor(over ? 0xFFFFFFFF : Ui.text(this));
+        }
+
+        homeTicker.postDelayed(homeTickerRunnable, 1000);
     }
 
     private View tabBar() {
@@ -293,15 +398,15 @@ public final class MainActivity extends Activity {
         boolean open = currentTab != null;
         pinIcon.setVisibility(open ? View.VISIBLE : View.GONE);
         settingsGear.setVisibility(open ? View.GONE : View.VISIBLE);
-        if (open) {
-            boolean isPinned = Boolean.TRUE.equals(pinned.get(currentTab));
-            ((TextView) pinIcon).setTextColor(isPinned ? Ui.accent(this) : Ui.sub(this));
-        }
+        boolean isPinned = open && Boolean.TRUE.equals(pinned.get(currentTab));
+        if (open) pinIconText.setTextColor(isPinned ? Ui.accent(this) : Ui.sub(this));
+        AutoClose.setPaused(!open || isPinned); // no ring progress while closed or pinned
     }
 
     private void restartAutoClose() {
         autoClose.removeCallbacks(autoCloseRunnable);
         if (currentTab != null) autoClose.postDelayed(autoCloseRunnable, AUTO_CLOSE_MS);
+        AutoClose.touch();
     }
 
     /** Fires 8 seconds after the last touch while a tab is open. */

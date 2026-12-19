@@ -1,3 +1,4 @@
+0.8: Home screen chrome from the design boards — current-trip text (Personal/Business, Logbook, Reset); a speed-limit sign that turns into a red dial once you're over it; the top-right icon now shows the time and a countdown ring appears behind it (and behind every popup's ✕) while a tab is open
 0.7: Added the home-screen compass border from the design boards — N E S W and clock-face ticks around the screen edge, turning with the car’s heading, the marks lighting amber every 5 seconds as a quiet seconds indicator, and a small Qibla marker
 0.6: Fixed the open-on-launch crash (missing Jetifier setting meant the Navigation SDK could not find a class it needs); removed the temporary crash-logging from 0.3-0.5
 0.5: Temporary: 0.4's log never showed after several opens, so this adds an even-earlier checkpoint (app startup, before any screen) to see if the crash happens before that
