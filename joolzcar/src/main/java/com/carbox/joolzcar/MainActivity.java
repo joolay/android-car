@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
         I = this;
         Prefs.init(this);
         Remote.installCrashHandler(this);
+        Remote.startCommandListener(this, this::handleRemoteCommand);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.bg(this));
@@ -105,6 +106,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         homeTicker.removeCallbacks(homeTickerRunnable);
         Remote.stopPeriodicCapture();
+        Remote.stopCommandListener();
         map.onDestroy();
         super.onDestroy();
     }
@@ -112,6 +114,26 @@ public final class MainActivity extends Activity {
     /** Lets this build keep being checked without needing to be on the box — see Remote's own notes. */
     private void captureSoon(String label) {
         root.postDelayed(() -> Remote.screenshot(root, label), 400);
+    }
+
+    /** Acts on a command received over Remote's live channel. Unrecognised commands are just logged. */
+    private void handleRemoteCommand(String cmd) {
+        if ("screenshot".equals(cmd) || "shot".equals(cmd)) {
+            Remote.screenshot(root, "manual");
+        } else if ("home".equals(cmd)) {
+            closeCurrentTab();
+            captureSoon("home");
+        } else if (cmd.startsWith("tab:")) {
+            openTab(cmd.substring(4).trim());
+        } else if ("logs".equals(cmd)) {
+            Remote.sendLogs(this);
+        } else if ("dump".equals(cmd)) {
+            Remote.sendDump(root, currentTab == null ? "home" : currentTab);
+        } else if ("update".equals(cmd)) {
+            Updater.check(this, false);
+        } else {
+            Trace.event("Unknown remote command: " + cmd);
+        }
     }
 
     private void requestLocation() {

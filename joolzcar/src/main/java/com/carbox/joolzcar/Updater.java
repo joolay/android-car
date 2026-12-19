@@ -34,7 +34,7 @@ final class Updater {
             @Override
             public void run() {
                 if (Prefs.flag(AUTO, true)) check(app, false);
-                Ui.ui.postDelayed(this, 6 * 3600 * 1000L);
+                Ui.ui.postDelayed(this, 30 * 1000L);
             }
         }, 20000);
     }
